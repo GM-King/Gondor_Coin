@@ -1,0 +1,5 @@
+# Installed loader files when the repository sits directly in Interface/AddOns.
+/Loader.lua
+/Gondor_Coin.toc
+__pycache__/
+*.zip

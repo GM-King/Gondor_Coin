@@ -1,0 +1,364 @@
+local _, E = ...
+local frame, chart, search, rows, labels, ticket, dialog, status
+local tab, mode, days, selected, offset = "Market", "Candles", 7, 2770, 0
+local prim, cursor = {line={},rect={}}, {line=0,rect=0}
+local palette = {
+    paper={.84,.87,.89,1}, muted={.55,.65,.68,1}, gold={.91,.75,.44,1},
+    grid={.21,.25,.27,1}, up={.30,.78,.65,1}, down={.89,.45,.39,1},
+    background={.055,.075,.086,.98},
+}
+local function font(parent,point,x,y,template)
+    local f = parent:CreateFontString(nil,"OVERLAY",template or "GameFontHighlightSmall")
+    f:SetPoint(point,x,y)
+    f:SetTextColor(unpack(palette.paper))
+    return f
+end
+local function button(parent,title,x,y,w,clicked)
+    local b = CreateFrame("Button",nil,parent,"UIPanelButtonTemplate")
+    b:SetSize(w,23)
+    b:SetPoint("TOPLEFT",x,y)
+    b:SetText(title)
+    b:SetScript("OnClick",clicked)
+    return b
+end
+local function plot(kind)
+    cursor[kind] = cursor[kind]+1
+    local p = prim[kind][cursor[kind]]
+    if not p then
+        p = kind=="line" and chart:CreateLine() or chart:CreateTexture(nil,"ARTWORK")
+        prim[kind][cursor[kind]] = p
+    end
+    p:Show()
+    return p
+end
+local function line(x,y,a,b,color)
+    local p = plot("line")
+    p:SetColorTexture(unpack(color))
+    p:SetThickness(1.4)
+    p:SetStartPoint("BOTTOMLEFT", chart, x,y)
+    p:SetEndPoint("BOTTOMLEFT",chart,a,b)
+end
+local function rect(x,y,w,h,color)
+    local p = plot("rect")
+    p:SetColorTexture(unpack(color))
+    p:ClearAllPoints()
+    p:SetPoint("BOTTOMLEFT",x,y)
+    p:SetSize(w,math.max(1,h))
+end
+local function age(at)
+    local seconds = math.max(0,GetServerTime()-at)
+    if seconds < 60 then return "Just now" end
+    if seconds < 3600 then return math.floor(seconds/60).." min ago" end
+    if seconds < E.day then return math.floor(seconds/3600).." hr ago" end
+    return math.floor(seconds/E.day).." d ago"
+end
+local function chartDraw()
+    for kind, pool in pairs(prim) do
+        for i=1,cursor[kind] do pool[i]:Hide() end
+        cursor[kind]=0
+    end
+    local period = days==1 and 3600 or E.day
+    local last = math.floor(GetServerTime()/period)*period
+    local endAt, start = last+period,last+period-days*E.day
+    local points = E.candles(E.market.history[selected],period,start)
+    local history, epoch = E.auctionator(selected)
+    local ranges = {}
+    if history and mode ~= "Supply" then
+        local drawn = 0
+        for day, high in pairs(history.h) do
+            local at = tonumber(day) and epoch + tonumber(day)*E.day
+            local low = history.l and history.l[day] or high
+            if at and at >= start and at < endAt and E.int(low,1,E.limit) and E.int(high,low,E.limit) and drawn < 32 then
+                ranges[#ranges+1] = {at=at,low=low,high=high}
+                drawn = drawn+1
+            end
+        end
+    end
+    local supply = mode == "Supply"
+    local minv, maxv = supply and 0 or math.huge, 0
+    for _, bar in ipairs(points) do
+        minv = supply and 0 or math.min(minv,bar.low)
+        maxv = math.max(maxv,supply and bar.units or bar.high)
+    end
+    for _, range in ipairs(ranges) do minv,maxv=math.min(minv,range.low),math.max(maxv,range.high) end
+    labels.empty:SetShown(#points==0 and #ranges==0)
+    labels.legend:SetText(#ranges>0 and "Gold strokes · Auctionator daily ranges" or "")
+    chart.cursorBars, chart.startAt, chart.endAt = points,start,endAt
+    local w,h = chart:GetSize()
+    for i,label in ipairs(labels.axis) do
+        local y = (i-1)*h/4
+        line(0,y,w,y,palette.grid)
+        label:SetText(maxv>0 and (supply and math.floor(minv+(maxv-minv)*(i-1)/4) or E.money(minv+(maxv-minv)*(i-1)/4)) or "")
+    end
+    local function x(at) return (at-start+period/2)*w/(endAt-start) end
+    local function y(value) return 7+(value-minv)*(h-14)/math.max(maxv-minv,1) end
+    local width = math.min(15,w*period/(endAt-start)*.55)
+    local previous
+    for _, bar in ipairs(points) do
+        local a = x(bar.at)
+        local color = bar.close>=bar.open and palette.up or palette.down
+        if supply then rect(a-width/2,0,width,y(bar.units),palette.up)
+        elseif mode=="Candles" then
+            line(a,y(bar.low),a,math.max(y(bar.low)+1,y(bar.high)),color)
+            rect(a-width/2,y(math.min(bar.open,bar.close)),width,math.abs(y(bar.close)-y(bar.open)),color)
+        elseif previous and bar.at-previous.at==period then
+            line(x(previous.at),y(previous.close),a,y(bar.close),palette.up)
+        else rect(a-2,y(bar.close),4,4,palette.up) end
+        previous=bar
+    end
+    for _, range in ipairs(ranges) do
+        local a = math.min(w-2,math.max(1,x(range.at)))
+        line(a,y(range.low),a,math.max(y(range.low)+2,y(range.high)),palette.gold)
+    end
+end
+local function copyBox(title, values, writable)
+    if not dialog then
+        dialog=CreateFrame("Frame",nil,frame,"BackdropTemplate")
+        dialog:SetSize(650,210)
+        dialog:SetPoint("CENTER")
+        dialog:SetFrameStrata("DIALOG")
+        dialog:SetBackdrop({bgFile="Interface/Buttons/WHITE8x8",edgeFile="Interface/Buttons/WHITE8x8",edgeSize=1})
+        dialog:SetBackdropColor(.08,.11,.13,1)
+        dialog.title=font(dialog,"TOPLEFT",20,-18,"GameFontNormalLarge")
+        dialog.edit=CreateFrame("EditBox",nil,dialog,"InputBoxTemplate")
+        dialog.edit:SetSize(601,28)
+        dialog.edit:SetPoint("TOPLEFT",24,-72)
+        dialog.edit:SetAutoFocus(false)
+        dialog.edit:SetMaxLetters(3600)
+        button(dialog,"Close",532,-158,100,function() dialog:Hide() end)
+        dialog.next=button(dialog,"Next chunk",150,-158,110,function()
+            if dialog.index < #dialog.values then
+                dialog.index=dialog.index+1
+                dialog.title:SetText(dialog.caption .. " · " .. dialog.index .. "/" .. #dialog.values)
+                dialog.edit:SetText(dialog.values[dialog.index]); dialog.edit:HighlightText()
+            end
+        end)
+        dialog.save=button(dialog,"Save link",20,-158,100,function()
+            E.status=E.link(dialog.edit:GetText():match("^%s*(.-)%s*$"))
+            E.publish()
+            dialog:Hide()
+            E.refresh()
+        end)
+    end
+    dialog.values,dialog.index,dialog.caption=values,1,title
+    dialog.title:SetText(title .. (#values>1 and " · 1/" .. #values or ""))
+    dialog.edit:SetText(values[1] or "")
+    dialog.save:SetShown(writable)
+    dialog.next:SetShown(#values>1)
+    dialog:Show()
+    dialog.edit:SetFocus()
+    dialog.edit:HighlightText()
+end
+local function review(side)
+    local qty = tonumber(ticket.qty:GetText())
+    local q, reason = E.quote(selected,GetServerTime())
+    if not q or not E.int(qty,1,100000) then
+        E.status=reason or "Enter a whole share quantity."
+        E.refresh()
+        return
+    end
+    ticket.pending={id=selected,qty=qty*side,price=q.price,at=q.at,serial=#E.portfolio.trades}
+    ticket.confirm:SetText("Confirm " .. E.money(q.price*qty))
+    E.refresh()
+end
+local function setTab(which)
+    tab,offset=which,0
+    E.refresh()
+end
+local function build()
+    frame=CreateFrame("Frame","GondorCoinExchangeFrame",UIParent,"BackdropTemplate")
+    frame:SetSize(940,568)
+    frame:SetPoint("CENTER")
+    frame:SetFrameStrata("HIGH")
+    frame:SetMovable(true)
+    frame:EnableMouse(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetScript("OnDragStart",frame.StartMoving)
+    frame:SetScript("OnDragStop",frame.StopMovingOrSizing)
+    frame:SetBackdrop({bgFile="Interface/Buttons/WHITE8x8",edgeFile="Interface/Buttons/WHITE8x8",edgeSize=1})
+    frame:SetBackdropColor(unpack(palette.background))
+    frame:SetBackdropBorderColor(unpack(palette.grid))
+    local close=CreateFrame("Button",nil,frame,"UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT",-6,-6)
+    tinsert(UISpecialFrames,frame:GetName())
+    local emblem=frame:CreateTexture(nil,"ARTWORK")
+    emblem:SetPoint("TOPLEFT",16,-13)
+    emblem:SetSize(32,32)
+    emblem:SetTexture("Interface/AddOns/Gondor_Coin_Exchange/Media/Coin")
+    font(frame,"TOPLEFT",57,-19,"GameFontNormalLarge"):SetText("Gondor Coin Exchange")
+    labels={cash=font(frame,"TOPRIGHT",-50,-24), heading=font(frame,"TOPLEFT",280,-100,"GameFontNormalLarge"),
+        sub=font(frame,"TOPLEFT",280,-127), axis={}}
+    for i, title in ipairs({"Market","Portfolio","Guild Standings"}) do
+        button(frame,title,16+(i-1)*114,-58,107,function() setTab(title) end)
+    end
+    button(frame,"Sync at AH",726,-58,93,function() E.status=E.startScan(); E.refresh() end)
+    button(frame,"Discord",825,-58,96,function() E.command("sync") end)
+    status=font(frame,"BOTTOMLEFT",17,18)
+    search=CreateFrame("EditBox",nil,frame,"InputBoxTemplate")
+    search:SetSize(222,25)
+    search:SetPoint("TOPLEFT",23,-97)
+    search:SetAutoFocus(false)
+    search:SetScript("OnTextChanged",function() offset=0; E.refresh() end)
+    rows={}
+    for i=1,14 do
+        local b=CreateFrame("Button",nil,frame)
+        b:SetPoint("TOPLEFT",15,-130-(i-1)*27)
+        b:SetSize(232,26)
+        b:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight","ADD")
+        b.text=font(b,"LEFT",9,0,"GameFontHighlight")
+        b.text:SetJustifyH("LEFT")
+        b:SetScript("OnClick",function()
+            if b.data and tab=="Market" then
+                selected=b.data.id; ticket.pending=nil; E.requestHistory(selected); E.refresh()
+            elseif b.data and tab=="Guild Standings" then
+                local descriptions={}
+                for _, r in ipairs(b.data.chars) do
+                    descriptions[#descriptions+1]=r.name.."  ·  "..E.money(r.total).."  ·  "..age(r.at)
+                end
+                labels.heading:SetText(b.data.name)
+                labels.sub:ClearAllPoints()
+                labels.sub:SetPoint("TOPLEFT",450,-127)
+                labels.sub:SetText(table.concat(descriptions,"\n"))
+            end
+        end)
+        rows[i]=b
+    end
+    frame:EnableMouseWheel(true)
+    frame:SetScript("OnMouseWheel",function(_,delta)
+        offset=math.max(0,math.min(frame.maxOffset or 0,offset-delta*3)); E.refresh()
+    end)
+    chart=CreateFrame("Frame",nil,frame)
+    chart:SetPoint("TOPLEFT",280,-206)
+    chart:SetSize(547,238)
+    chart:EnableMouse(true)
+    labels.empty=font(chart,"CENTER",0,0)
+    labels.empty:SetText("Visit the Auction House to start price history.")
+    labels.legend=font(chart,"BOTTOMLEFT",0,-23)
+    for i=1,5 do
+        labels.axis[i]=font(chart,"BOTTOMLEFT",554,(i-1)*238/4-5)
+    end
+    chart:SetScript("OnLeave",function() GameTooltip:Hide() end)
+    chart:SetScript("OnMouseDown",function(self)
+        local x=GetCursorPosition()/self:GetEffectiveScale()-self:GetLeft()
+        local at=self.startAt+x*(self.endAt-self.startAt)/self:GetWidth()
+        local bucket=days==1 and 3600 or E.day
+        for _, bar in ipairs(self.cursorBars) do
+            if at>=bar.at and at<bar.at+bucket then
+                GameTooltip:SetOwner(self,"ANCHOR_CURSOR")
+                GameTooltip:SetText(date("%b %d, %H:%M",bar.at))
+                for _, field in ipairs({"open","high","low","close"}) do GameTooltip:AddLine(field.."  "..E.money(bar[field]),1,1,1) end
+                GameTooltip:AddLine(bar.units.." listed",.7,.9,.8)
+                GameTooltip:Show()
+                return
+            end
+        end
+    end)
+    chart.buttons={}
+    for i, label in ipairs({"Candles","Line","Supply"}) do
+        chart.buttons[#chart.buttons+1]=button(frame,label,280+(i-1)*79,-159,75,function() mode=label; E.refresh() end)
+    end
+    for i, count in ipairs({1,7,30}) do
+        chart.buttons[#chart.buttons+1]=button(frame,count.."D",680+(i-1)*49,-159,44,function() days=count; E.refresh() end)
+    end
+    ticket={}
+    ticket.qty=CreateFrame("EditBox",nil,frame,"InputBoxTemplate")
+    ticket.qty:SetSize(66,25)
+    ticket.qty:SetPoint("TOPLEFT",288,-489)
+    ticket.qty:SetNumeric(true)
+    ticket.qty:SetAutoFocus(false)
+    ticket.qty:SetNumber(1)
+    ticket.buy=button(frame,"Buy shares",364,-491,100,function() review(1) end)
+    ticket.sell=button(frame,"Sell shares",471,-491,100,function() review(-1) end)
+    ticket.confirm=button(frame,"Confirm",581,-491,198,function()
+        local ok,reason=E.trade(ticket.pending,GetServerTime())
+        E.status=ok and "Trade filled." or reason
+        ticket.pending=nil
+        if ok then E.publish() end
+        E.refresh()
+    end)
+end
+function E.refresh()
+    if not frame or not frame:IsShown() or not E.active then return end
+    local data,marketMode = {},tab=="Market"
+    labels.sub:ClearAllPoints()
+    labels.sub:SetPoint("TOPLEFT",marketMode and 280 or 450,-127)
+    local positions,cash = E.holdings()
+    labels.cash:SetText(cash and ("Available  "..E.money(cash)) or "Enable Gondor PvP for your balance")
+    chart:SetShown(marketMode)
+    search:SetShown(marketMode)
+    for _,b in ipairs(chart.buttons) do b:SetShown(marketMode) end
+    for k,f in pairs(ticket) do if k~="pending" then f:SetShown(marketMode) end end
+    if marketMode then
+        local query=search:GetText():lower()
+        local included={}
+        local function include(id)
+            local name=E.name(id)
+            if name:lower():find(query,1,true) and not included[id] then
+                included[id]=true; data[#data+1]={id=id,text=name}
+            end
+        end
+        for id in pairs(E.baskets) do include(id) end
+        for id in pairs(E.market.latest) do include(id) end
+        table.sort(data,function(a,b) return a.text < b.text end)
+        labels.heading:SetText(E.name(selected))
+        local q, reason=E.quote(selected,GetServerTime())
+        labels.sub:SetText(q and (E.money(q.price).." per share  ·  "..q.units.." listed  ·  "..age(q.at)) or reason)
+        ticket.buy:SetEnabled(q~=nil and cash~=nil)
+        ticket.sell:SetEnabled(q~=nil and positions[selected] and positions[selected].qty>0 or false)
+        ticket.confirm:SetShown(ticket.pending~=nil)
+        chartDraw()
+    elseif tab=="Portfolio" then
+        local value=E.valuation()
+        labels.heading:SetText("Portfolio  ·  "..E.money(value))
+        labels.sub:SetText("Shares / Cost basis / Market value / Gain or loss")
+        labels.sub:ClearAllPoints()
+        labels.sub:SetPoint("TOPLEFT",17,-112)
+        for id,p in pairs(positions) do
+            if p.qty>0 then
+                local q=E.market.valuations[id]
+                local val=q and p.qty*q.price
+                local name=E.name(id)
+                data[#data+1]={text=("%s  ·  %d  /  %s  /  %s  /  %s"):format(name,p.qty,E.money(p.basis),E.money(val),E.money(val and val-p.basis))}
+            end
+        end
+        table.sort(data,function(a,b) return a.text<b.text end)
+    else
+        data=E.standings()
+        labels.heading:SetText("Guild Standings")
+        labels.sub:SetText("Cash + shares at each member’s last reported prices.\nSelect a row to see contributing characters.")
+        for _, row in ipairs(data) do
+            row.text=("%d.  %s  ·  %s  ·  %s%s"):format(row.rank,row.name,E.money(row.total),age(row.at),
+                row.oldest>0 and GetServerTime()-row.oldest>=E.day and "  ·  Stale price" or "")
+        end
+    end
+    frame.maxOffset=math.max(0,#data-#rows)
+    offset=math.min(offset,frame.maxOffset)
+    for i,b in ipairs(rows) do
+        local row=data[offset+i]
+        b.data=row
+        b:SetShown(row~=nil)
+        b:SetWidth(tab=="Portfolio" and 710 or tab=="Guild Standings" and 400 or 232)
+        if row then
+            b.text:SetText(row.text)
+            b.text:SetTextColor(unpack((row.own or row.id==selected) and palette.gold or palette.paper))
+        end
+    end
+    status:SetText(E.status or "")
+end
+function E.close()
+    if dialog then dialog:Hide() end
+    if frame then frame:Hide() end
+end
+function E.command(input)
+    if not frame then build() end
+    frame:Show()
+    if input=="ranks" then setTab("Guild Standings")
+    elseif input=="link" then copyBox("Paste your private /war link code",{},true)
+    elseif input=="sync" then
+        local chunks,errorMessage=E.export()
+        if chunks then copyBox("Copy into Discord /war sync",chunks,false)
+        else E.status=errorMessage end
+    elseif input=="scan" then E.status=E.startScan()
+    else setTab("Market") end
+    E.refresh()
+end

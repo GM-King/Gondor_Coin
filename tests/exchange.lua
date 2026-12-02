@@ -1,0 +1,80 @@
+local E = {}
+local now = 1796200000
+GetServerTime = function() return now end
+GetNormalizedRealmName = function() return "" end
+GetRealmName = function() return "" end
+UnitName = function() return "Test-Member" end
+UnitGUID = function() return "Player-6801-ABCD" end
+for _, file in ipairs({"Model","PvP","Market","Sync"}) do
+    assert(loadfile(addonPath .. "/" .. file .. ".lua"))("Gondor_Coin_Exchange", E)
+end
+local price, units = E.mark({{100,1},{1000,99},{2000,42}})
+assert(price == 991 and units == 142)
+E.portfolio = {trades={}}
+E.market = {latest={},history={},valuations={},ranks={}}
+E.marketKey = "3:PvP:Horde"
+E.active = true
+E.name = function(id) return tostring(id) end
+E.refresh = function() end
+GondorPvPCharacter = {receipts={{requester="guildmate",time=now,amount=10}}}
+assert(E.earned() == 10)
+local stamp = now-70
+local sample = {at=stamp,price=10000,units=101}
+E.applyScan(stamp,{[2770]=sample,[2771]=sample,[2772]=sample})
+assert(E.quote(2770,stamp+86399))
+assert(not E.quote(2770,stamp+86400))
+assert(E.quote("METALS",now).price == 30000)
+assert(E.trade({id=2770,qty=2,price=10000,at=stamp,serial=0},now))
+assert(not E.trade({id=2770,qty=2,price=10000,at=stamp,serial=0},now))
+assert(not E.trade({id=2770,qty=-3,price=10000,at=stamp,serial=1},now))
+assert(E.trade({id=2770,qty=-1,price=10000,at=stamp,serial=1},now))
+assert(E.valuation() == 100000)
+E.applyScan(now,{[2770]={at=now,price=20000,units=100}})
+assert(not E.quote(2770,now))
+assert(not E.quote("METALS",now))
+assert(E.valuation() == 110000)
+assert(E.market.latest[2771].units == 0)
+assert(E.market.valuations[2771] == sample)
+assert(#E.candles(E.market.history[2770],E.day,now-86400) == 1)
+
+E.lastRoster = {["test-member"]="Test-Member",alt="Alt",third="Third"}
+GetNumGuildMembers = function() return 0 end
+local group = "0123456789abcdef01234567"
+E.receive("GondorCoin1","R|3:PvP:Horde|Alt|"..now.."|100|0|"..group,"GUILD","Alt")
+E.receive("GondorCoin1","B|3:PvP:Horde|Test-Member|"..now.."|120|0|"..group,"GUILD","Alt")
+E.receive("GondorCoin1","R|3:PvP:Horde|Third|"..now.."|220|0|-","GUILD","Third")
+local rows = E.standings()
+assert(#rows==2 and rows[1].total==220 and rows[1].rank==1 and rows[2].rank==1)
+E.lastRoster.alt = nil
+assert(E.standings()[2].total==120)
+local old = now-100
+E.receive("GondorCoin1","R|3:PvP:Horde|Third|"..old.."|999|0|-","GUILD","Third")
+assert(E.standings()[1].total==220)
+E.receive("GondorCoin1","Q|3:PvP:Horde|"..now.."|1|2|2770,50,999;","GUILD","Third")
+assert(E.market.latest[2770].units == 100)
+
+local loader, loads, combat, kind = {}, 0, true, "none"
+CreateFrame = function() return loader end
+loader.SetScript = function(_,_,fn) loader.event=fn end
+loader.RegisterEvent = function() end
+InCombatLockdown = function() return combat end
+UnitAffectingCombat = function() return combat end
+IsInInstance = function() return kind~="none",kind end
+GetGuildInfo = function() return "Gondor Calls For Raid" end
+SlashCmdList = {}
+local activation
+C_AddOns = {LoadAddOn=function()
+    loads=loads+1
+    GondorCoinExchange = {SetActive=function(value) activation=value end}
+end}
+assert(loadfile(loaderPath))()
+loader.event(nil,"PLAYER_ENTERING_WORLD")
+assert(loads==0)
+combat,kind = false,"pvp"
+loader.event(nil,"PLAYER_REGEN_ENABLED")
+assert(loads==0)
+kind="none"
+loader.event(nil,"PLAYER_ENTERING_WORLD")
+assert(loads==1 and activation)
+loader.event(nil,"PLAYER_REGEN_DISABLED")
+assert(loads==1 and not activation)
