@@ -1,15 +1,16 @@
 ## Interface: 16001
 ## Title: Gondor Coin Exchange
-## Version: 0.1.5
+## Version: 0.1.6
 ## LoadOnDemand: 1
 ## Dependencies: Gondor_Coin
 ## OptionalDeps: Gondor_PvP, Auctionator
 ## IconTexture: Interface\AddOns\Gondor_Coin_Exchange\Media\Coin
-## SavedVariables: GondorCoinMarket
+## SavedVariables: GondorCoinMarket, GondorCoinJournalBackups
 ## SavedVariablesPerCharacter: GondorCoinPortfolio
 Model.lua
 PvP.lua
 Market.lua
 Sync.lua
+Journal.lua
 UI.lua
 Exchange.lua

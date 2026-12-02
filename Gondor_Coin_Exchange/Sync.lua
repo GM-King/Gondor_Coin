@@ -2,24 +2,34 @@ local _, E = ...
 local prefix = "GondorCoin2"
 local queue, pending = {}, {}
 local first, last = 1, 0
+local bulkTurn = false
 local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-local function enqueue(message)
+local function enqueue(message, target)
     if last - first >= 5000 then return end
     last = last + 1
-    queue[last] = message
+    queue[last] = {message=message,target=target}
 end
 function E.stopSync()
     queue, pending, first, last = {}, {}, 1, 0
 end
 function E.flush()
-    if queue[first] then
-        C_ChatInfo.SendAddonMessage(prefix, queue[first], "GUILD")
+    bulkTurn = not bulkTurn
+    local bulk, target
+    if E.nextJournalPacket and (bulkTurn or not queue[first]) then bulk,target = E.nextJournalPacket() end
+    if bulk then
+        C_ChatInfo.SendAddonMessage(prefix,bulk,"WHISPER",target)
+    elseif queue[first] then
+        local packet = queue[first]
+        C_ChatInfo.SendAddonMessage(prefix, packet.message, packet.target and "WHISPER" or "GUILD", packet.target)
         queue[first], first = nil, first + 1
     end
     local stamp = GetServerTime()
     for key, batch in pairs(pending) do
         if stamp - batch.started > 1800 then pending[key] = nil end
     end
+end
+function E.sendJournal(kind, body, target)
+    enqueue(kind .. "|" .. E.marketKey .. "|" .. body,target)
 end
 local function send(kind, body)
     enqueue(kind .. "|" .. E.marketKey .. "|" .. body)
@@ -57,6 +67,10 @@ local function decode(value)
         end
     end
     return table.concat(chars)
+end
+function E.journalChecksum(value)
+    local _, checksum = encode(value)
+    return checksum
 end
 function E.link(value)
     local payload = value:match("^GCL2%.([%w_%-]+)%.[%w_%-]+$")
@@ -123,16 +137,40 @@ local function key(name)
 end
 function E.roster()
     local roster = {}
+    local guids = {}
     local realm = GetNormalizedRealmName()
     local n = GetNumGuildMembers()
     if not E.int(n, 1, 3000) then return end
+    local needsGUIDs
     for i = 1, n do
-        local name = GetGuildRosterInfo(i)
+        local name, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, guid = GetGuildRosterInfo(i)
         if (issecretvalue and issecretvalue(name)) or type(name) ~= "string" then return end
         local base, suffix = name:match("^(.*)%-([^%-]+)$")
         if suffix and realm and suffix:lower() == realm:lower() then name = base end
         roster[key(name)] = name
+        if not (issecretvalue and issecretvalue(guid)) and type(guid) == "string" then
+            guids[key(name)] = guid
+        else
+            needsGUIDs = true
+        end
     end
+    if needsGUIDs and C_Club and C_Club.GetGuildClubId then
+        local club = C_Club.GetGuildClubId()
+        if not (issecretvalue and issecretvalue(club)) and club then
+            local members = C_Club.GetClubMembers(club)
+            if not (issecretvalue and issecretvalue(members)) then
+                for _, member in ipairs(members or {}) do
+                    local info = C_Club.GetMemberInfo(club,member)
+                    if not (issecretvalue and issecretvalue(info)) and info
+                        and not (issecretvalue and (issecretvalue(info.name) or issecretvalue(info.guid)))
+                        and type(info.name) == "string" and type(info.guid) == "string" and roster[key(info.name)] then
+                        guids[key(info.name)] = info.guid
+                    end
+                end
+            end
+        end
+    end
+    E.rosterGUIDs = guids
     return roster
 end
 local function report(name, at, total, oldest, linked)
@@ -230,12 +268,17 @@ function E.register()
     C_ChatInfo.RegisterAddonMessagePrefix(prefix)
 end
 function E.receive(p, data, channel, sender)
-    if p ~= prefix or channel ~= "GUILD" then return end
+    if p ~= prefix or (channel ~= "GUILD" and channel ~= "WHISPER") then return end
     if issecretvalue and (issecretvalue(data) or issecretvalue(sender)) then return end
     local kind, scope, body = data:match("^(%u)|([^|]+)|(.+)$")
     if not kind or scope ~= E.marketKey then return end
     local roster = E.lastRoster
     if not roster or not roster[key(sender)] or (E.playerName() and key(sender) == key(E.playerName())) then return end
+    if kind == "X" or kind == "Y" or kind == "Z" or kind == "W" then
+        if E.receiveJournal then E.receiveJournal(kind,body,sender,E.rosterGUIDs and E.rosterGUIDs[key(sender)],channel) end
+        return
+    end
+    if channel ~= "GUILD" then return end
     local now = GetServerTime()
     if kind == "H" then
         if E.lastResponse and now - E.lastResponse < 120 then return end

@@ -76,6 +76,8 @@ function E.holdings()
 end
 function E.checkTrade(ticket, now)
     if not E.active then return nil, "Exchange paused." end
+    local journalError = E.journalTradeError and E.journalTradeError()
+    if journalError then return nil, journalError end
     if not ticket then return nil, "Review the trade again." end
     if not E.int(ticket.qty, -100000, 100000) or ticket.qty == 0 then return nil, "Enter a whole share quantity." end
     if ticket.serial ~= #E.portfolio.trades then return nil, "Review the trade again." end
@@ -114,6 +116,7 @@ function E.trade(ticket, now)
     local ok, reason = E.checkTrade(ticket, now)
     if not ok then return nil, reason end
     table.insert(E.portfolio.trades, {id=ticket.id, qty=ticket.qty, price=ticket.price, at=now, action=ticket.action})
+    if E.recordJournal then E.recordJournal() end
     return true
 end
 function E.candles(points, seconds, cutoff)

@@ -14,6 +14,10 @@ Short selling is available on commodities. To short, first sell any long shares 
 
 Use **Pin** on a Market row to keep it at the top for that character. Toggle **All assets** to **My positions** to see your open longs and shorts. The sort button cycles through name, ascending price, and descending price. Pins stay above other matching rows, and the same sort order applies within each group.
 
+Click the GC minimap icon to toggle the exchange, or drag the icon to move it. Drag the lower-right corner of the exchange to resize it. Portfolio shows gains in green with a plus sign and losses in red with a minus sign.
+
+The exchange keeps two local trade journal revisions and automatically shares recovery copies with guildmates running the updated addon. Guild backups include trade history. Discord link codes and UI settings stay local. The Portfolio tab reports recovery status. Compatible backups restore automatically, and the exchange pauses trading if copies disagree about a past trade. WoW writes local backup files when you log out or reload.
+
 Gondor Coin imports both of Auctionator’s scan modes. A chat message shows how many commodities were imported and how many can trade. The trading quote is the lowest positive unit buyout, rounded to copper precision. One gold of AH value equals one $GC. The Metals, Herbs and Cloth indexes each price one unit of each ingredient from the same snapshot. One ineligible ingredient pauses the basket. Charts retain 30 days of timestamped observations and optionally overlay Auctionator’s separately labeled daily high/low prices. Older charts can include quotes based on the cheapest 100 units. Version 0.1.2 requires a new quote before trading and shares quotes with guildmates on the updated version.
 
 The wallet comes from the character's Gondor PvP earnings and trade journal. Guild Standings shows descending cash plus holdings valued when that member last reported. Older valuations remain visible while members are offline. Equivalent totals share a rank. Standings shares totals and an opaque alt grouping ID with current guildmates. Clients use guild members’ reported data and locally persisted trade records.

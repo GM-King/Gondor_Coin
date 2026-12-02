@@ -3,11 +3,14 @@ local frame, chart, search, rows, labels, ticket, dialog, status
 local tab, mode, days, selected, offset = "Market", "Candles", 7, 2770, 0
 local investedOnly, priceOrder = false, 0
 local filterButton, sortButton, emptyList
-local sortLabels = {[0]="Name A–Z", "Price low → high", "Price high → low"}
+local sortLabels = {[0]="Name A to Z", "Price low to high", "Price high to low"}
+local assetPanel, minimapButton, portfolioHeaders, recoveryLabel
+local columnOffsets = {.43,.62,.81}
+local coinTexture = "Interface/AddOns/Gondor_Coin_Exchange/Media/Coin"
 local prim, cursor = {line={},rect={}}, {line=0,rect=0}
 local palette = {
     paper={.84,.87,.89,1}, muted={.55,.65,.68,1}, gold={.91,.75,.44,1},
-    grid={.21,.25,.27,1}, up={.30,.78,.65,1}, down={.89,.45,.39,1},
+    grid={.21,.25,.27,1}, up={.42,.91,.62,1}, down={1,.49,.48,1},
     background={.055,.075,.086,.98},
 }
 local function font(parent,point,x,y,template)
@@ -91,6 +94,8 @@ local function chartDraw()
     for i,label in ipairs(labels.axis) do
         local y = (i-1)*h/4
         line(0,y,w,y,palette.grid)
+        label:ClearAllPoints()
+        label:SetPoint("BOTTOMLEFT",w+7,y-5)
         label:SetText(maxv>0 and (supply and math.floor(minv+(maxv-minv)*(i-1)/4) or E.money(minv+(maxv-minv)*(i-1)/4)) or "")
     end
     for i,label in ipairs(labels.timeline) do
@@ -191,6 +196,22 @@ local function build()
     frame:SetPoint("CENTER")
     frame:SetFrameStrata("HIGH")
     frame:SetMovable(true)
+    frame:SetResizable(true)
+    frame:SetClampedToScreen(true)
+    local prefs=E.portfolio.window or {}
+    E.portfolio.window=prefs
+    local function fit()
+        local availableWidth,availableHeight=UIParent:GetWidth(),UIParent:GetHeight()
+        local scale=math.min(1,availableWidth/960,availableHeight/588)
+        frame:SetScale(scale)
+        local maxWidth,maxHeight=availableWidth/scale-16,availableHeight/scale-16
+        frame:SetResizeBounds(940,568,maxWidth,maxHeight)
+        frame:SetSize(math.max(940,math.min(prefs.width or 940,maxWidth)),
+            math.max(568,math.min(prefs.height or 568,maxHeight)))
+    end
+    fit()
+    frame:RegisterEvent("DISPLAY_SIZE_CHANGED")
+    frame:SetScript("OnEvent",fit)
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
     frame:SetScript("OnDragStart",frame.StartMoving)
@@ -204,7 +225,7 @@ local function build()
     local emblem=frame:CreateTexture(nil,"ARTWORK")
     emblem:SetPoint("TOPLEFT",16,-13)
     emblem:SetSize(32,32)
-    emblem:SetTexture("Interface/AddOns/Gondor_Coin_Exchange/Media/Coin")
+    emblem:SetTexture(coinTexture)
     font(frame,"TOPLEFT",57,-19,"GameFontNormalLarge"):SetText("Gondor Coin Exchange")
     labels={cash=font(frame,"TOPRIGHT",-50,-24), heading=font(frame,"TOPLEFT",280,-100,"GameFontNormalLarge"),
         sub=font(frame,"TOPLEFT",280,-127), axis={}}
@@ -214,6 +235,20 @@ local function build()
     button(frame,"Sync at AH",726,-58,93,function() E.scanStatus(E.startScan()) end)
     button(frame,"Discord",825,-58,96,function() E.command("sync") end)
     status=font(frame,"BOTTOMLEFT",17,18)
+    recoveryLabel=font(frame,"BOTTOMLEFT",17,39)
+    portfolioHeaders={}
+    for i,title in ipairs({"Avg. entry","Market value","Gain / Loss"}) do
+        portfolioHeaders[i]=font(frame,"TOPLEFT",0,-112)
+        portfolioHeaders[i]:SetText(title)
+    end
+    assetPanel=CreateFrame("Frame",nil,frame,"BackdropTemplate")
+    assetPanel:SetPoint("TOPLEFT",11,-91)
+    assetPanel:SetPoint("BOTTOMLEFT",11,28)
+    assetPanel:SetWidth(242)
+    assetPanel:SetFrameLevel(frame:GetFrameLevel())
+    assetPanel:SetBackdrop({bgFile="Interface/Buttons/WHITE8x8",edgeFile="Interface/Buttons/WHITE8x8",edgeSize=1})
+    assetPanel:SetBackdropColor(.095,.133,.166,1)
+    assetPanel:SetBackdropBorderColor(.25,.34,.42,1)
     search=CreateFrame("EditBox",nil,frame,"InputBoxTemplate")
     search:SetSize(222,25)
     search:SetPoint("TOPLEFT",23,-97)
@@ -231,23 +266,48 @@ local function build()
     end)
     emptyList=font(frame,"TOPLEFT",24,-164)
     rows={}
-    for i=1,14 do
+    local function createRow(i)
         local b=CreateFrame("Button",nil,frame)
         b:SetPoint("TOPLEFT",15,-130-(i-1)*27)
         b:SetSize(232,26)
-        b:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight","ADD")
+        b:SetHighlightTexture("Interface/Buttons/WHITE8x8")
+        b:GetHighlightTexture():SetVertexColor(.67,.79,.94,.16)
+        b.selected=b:CreateTexture(nil,"BACKGROUND")
+        b.selected:SetAllPoints()
+        b.selected:SetColorTexture(.22,.36,.53,1)
         b.text=font(b,"LEFT",9,0,"GameFontHighlight")
         b.text:SetJustifyH("LEFT")
         b.text:SetWordWrap(false)
         b.price=font(b,"LEFT",9,-6)
         b.price:SetTextColor(unpack(palette.muted))
-        b.pin=button(b,"Pin",181,-2,49,function()
+        b.columns={}
+        for j=1,3 do b.columns[j]=font(b,"LEFT",0,0) end
+        b.pin=CreateFrame("Button",nil,b)
+        b.pin:SetSize(32,24)
+        b.pin:SetPoint("RIGHT",-3,0)
+        b.pin:SetHighlightTexture("Interface/Buttons/WHITE8x8")
+        b.pin:GetHighlightTexture():SetVertexColor(.8,.87,1,.18)
+        b.pin.mark={}
+        for j,shape in ipairs({{12,4,5},{6,7,0},{2,7,-6}}) do
+            local part=b.pin:CreateTexture(nil,"ARTWORK")
+            part:SetSize(shape[1],shape[2])
+            part:SetPoint("CENTER",0,shape[3])
+            b.pin.mark[j]=part
+        end
+        b.pin:SetScript("OnEnter",function(self)
+            GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+            GameTooltip:SetText(b.data and b.data.pinned and "Unpin asset" or "Pin asset")
+            GameTooltip:Show()
+        end)
+        b.pin:SetScript("OnLeave",function() GameTooltip:Hide() end)
+        b.pin:SetScript("OnClick",function()
             if not b.data then return end
             local id=b.data.id
             local pins=E.portfolio.pins or {}
             if pins[id] then pins[id]=nil else pins[id]=true end
             E.portfolio.pins=pins
             offset=0
+            GameTooltip:Hide()
             E.refresh()
         end)
         b:SetScript("OnClick",function()
@@ -266,13 +326,14 @@ local function build()
         end)
         rows[i]=b
     end
+    frame.createRow=createRow
     frame:EnableMouseWheel(true)
     frame:SetScript("OnMouseWheel",function(_,delta)
         offset=math.max(0,math.min(frame.maxOffset or 0,offset-delta*3)); E.refresh()
     end)
     chart=CreateFrame("Frame",nil,frame)
     chart:SetPoint("TOPLEFT",280,-206)
-    chart:SetSize(547,238)
+    chart:SetPoint("BOTTOMRIGHT",-113,124)
     chart:EnableMouse(true)
     labels.empty=font(chart,"CENTER",0,0)
     labels.empty:SetText("Visit the Auction House to start price history.")
@@ -342,6 +403,26 @@ local function build()
         if ok then E.publish() end
         E.refresh()
     end)
+    for control, x in pairs({[ticket.qty]=288,[ticket.buy]=364,[ticket.sell]=471,[ticket.confirm]=581}) do
+        control:ClearAllPoints()
+        control:SetPoint("BOTTOMLEFT",x,54)
+    end
+    local grip=CreateFrame("Button",nil,frame)
+    grip:SetSize(19,19)
+    grip:SetPoint("BOTTOMRIGHT",-4,4)
+    grip:SetNormalTexture("Interface/ChatFrame/UI-ChatIM-SizeGrabber-Up")
+    grip:SetHighlightTexture("Interface/ChatFrame/UI-ChatIM-SizeGrabber-Highlight")
+    grip:SetPushedTexture("Interface/ChatFrame/UI-ChatIM-SizeGrabber-Down")
+    grip:SetScript("OnMouseDown",function(_,buttonName)
+        if buttonName=="LeftButton" then frame:StartSizing("BOTTOMRIGHT") end
+    end)
+    local function finishResize()
+        frame:StopMovingOrSizing()
+        prefs.width,prefs.height=frame:GetSize()
+    end
+    grip:SetScript("OnMouseUp",finishResize)
+    grip:SetScript("OnHide",finishResize)
+    frame:SetScript("OnSizeChanged",function() E.refresh() end)
 end
 function E.refresh()
     if not frame or not frame:IsShown() or not E.active then return end
@@ -352,6 +433,18 @@ function E.refresh()
     labels.cash:SetText(cash and ("Available  "..E.money(cash-locked)..
         (locked>0 and ("  ·  Locked  "..E.money(locked)) or "")) or "Enable Gondor PvP for your balance")
     chart:SetShown(marketMode)
+    assetPanel:SetShown(marketMode)
+    local portfolioMode=tab=="Portfolio"
+    local recovery, blocked=E.journalStatus()
+    recoveryLabel:SetText(recovery)
+    recoveryLabel:SetTextColor(unpack(blocked and palette.gold or palette.muted))
+    recoveryLabel:SetShown(portfolioMode)
+    local rowWidth=frame:GetWidth()-34
+    for index, header in ipairs(portfolioHeaders) do
+        header:ClearAllPoints()
+        header:SetPoint("TOPLEFT",24+rowWidth*columnOffsets[index],-112)
+        header:SetShown(portfolioMode)
+    end
     search:SetShown(marketMode)
     filterButton:SetShown(marketMode)
     sortButton:SetShown(marketMode)
@@ -372,14 +465,14 @@ function E.refresh()
         ticket.sellAction=held<=0 and type(selected)=="number" and "short" or nil
         ticket.buy:SetText(ticket.buyAction and "Buy to cover" or "Buy shares")
         ticket.sell:SetText(ticket.sellAction and "Sell short" or "Sell shares")
-        ticket.buy:SetEnabled(q~=nil and cash~=nil)
-        ticket.sell:SetEnabled(q~=nil and cash~=nil and (held>0 or ticket.sellAction~=nil))
+        ticket.buy:SetEnabled(not blocked and q~=nil and cash~=nil)
+        ticket.sell:SetEnabled(not blocked and q~=nil and cash~=nil and (held>0 or ticket.sellAction~=nil))
         ticket.confirm:SetShown(ticket.pending~=nil)
         chartDraw()
     elseif tab=="Portfolio" then
         local value=E.valuation()
         labels.heading:SetText("Portfolio  ·  "..E.money(value))
-        labels.sub:SetText("Position / Avg. entry / Market value / Gain or loss")
+        labels.sub:SetText("Position")
         labels.sub:ClearAllPoints()
         labels.sub:SetPoint("TOPLEFT",17,-112)
         for id,p in pairs(positions) do
@@ -390,8 +483,8 @@ function E.refresh()
                 local short=p.qty<0
                 local qty=math.abs(p.qty)
                 local gain=val and (short and p.basis+val or val-p.basis)
-                data[#data+1]={text=("%s  ·  %s %d  /  %s  /  %s  /  %s"):format(
-                    name,short and "Short" or "Long",qty,E.money(p.basis/qty),E.money(val),E.money(gain))}
+                data[#data+1]={text=("%s  ·  %s %d"):format(name,short and "Short" or "Long",qty),
+                    entry=E.money(p.basis/qty), value=E.money(val), gain=gain}
             end
         end
         table.sort(data,function(a,b) return a.text<b.text end)
@@ -404,29 +497,49 @@ function E.refresh()
                 row.oldest>0 and GetServerTime()-row.oldest>=E.day and "  ·  Stale price" or "")
         end
     end
-    frame.maxOffset=math.max(0,#data-#rows)
+    local top=marketMode and 156 or 130
+    local visible=math.floor((frame:GetHeight()-top-(portfolioMode and 45 or 28))/27)
+    frame.maxOffset=math.max(0,#data-visible)
     offset=math.min(offset,frame.maxOffset)
+    for i=#rows+1,math.min(#data,visible) do frame.createRow(i) end
     for i,b in ipairs(rows) do
-        local row=data[offset+i]
+        local row=i<=visible and data[offset+i] or nil
         b.data=row
         b:SetShown(row~=nil)
         b.pin:SetShown(marketMode and row~=nil)
         b.price:SetShown(marketMode and row~=nil)
-        b:SetWidth(tab=="Portfolio" and 710 or tab=="Guild Standings" and 400 or 232)
-        if b.marketMode~=marketMode then
-            b.marketMode=marketMode
+        b.selected:SetShown(marketMode and row~=nil and row.id==selected)
+        for _,column in ipairs(b.columns) do column:SetShown(portfolioMode and row~=nil) end
+        b:SetWidth(portfolioMode and rowWidth or tab=="Guild Standings" and 400 or 232)
+        if b.layoutTab~=tab or b.layoutWidth~=rowWidth then
+            b.layoutTab,b.layoutWidth=tab,rowWidth
             b:ClearAllPoints()
             b:SetPoint("TOPLEFT",15,(marketMode and -156 or -130)-(i-1)*27)
             b.text:ClearAllPoints()
             b.text:SetPoint("LEFT",9,marketMode and 6 or 0)
             if marketMode then b.text:SetPoint("RIGHT",-55,6) end
+            if portfolioMode then
+                b.text:SetPoint("RIGHT",-(rowWidth*(1-columnOffsets[1])+5),0)
+                for index,column in ipairs(b.columns) do
+                    column:ClearAllPoints()
+                    column:SetPoint("LEFT",9+rowWidth*columnOffsets[index],0)
+                end
+            end
         end
         if row then
             b.text:SetText(row.text)
             b.text:SetTextColor(unpack((row.pinned or row.own or row.id==selected) and palette.gold or palette.paper))
             if marketMode then
-                b.pin:SetText(row.pinned and "Unpin" or "Pin")
+                for _, part in ipairs(b.pin.mark) do
+                    part:SetColorTexture(unpack(row.pinned and palette.gold or palette.muted))
+                end
                 b.price:SetText(E.money(row.price))
+            elseif portfolioMode then
+                b.columns[1]:SetText(row.entry)
+                b.columns[2]:SetText(row.value)
+                b.columns[3]:SetText((row.gain and row.gain>0 and "+" or "")..E.money(row.gain))
+                b.columns[3]:SetTextColor(unpack(row.gain and
+                    (row.gain>0 and palette.up or row.gain<0 and palette.down or palette.paper) or palette.muted))
             end
         end
     end
@@ -448,4 +561,59 @@ function E.command(input)
     elseif input=="scan" then E.scanStatus(E.startScan())
     else setTab("Market"); E.requestHistory(selected) end
     E.refresh()
+end
+
+function E.showMinimap(active)
+    if not minimapButton and active and Minimap then
+        local position=E.portfolio.minimap or {}
+        E.portfolio.minimap=position
+        local button=CreateFrame("Button","GondorCoinMinimapButton",Minimap)
+        minimapButton=button
+        button:SetSize(32,32)
+        button:SetFrameStrata("MEDIUM")
+        button:SetFrameLevel(8)
+        button:SetMovable(true)
+        button:SetClampedToScreen(true)
+        if position.x and position.y then
+            button:SetPoint("CENTER",Minimap,"CENTER",position.x,position.y)
+        else
+            button:SetPoint("BOTTOMLEFT",Minimap,"BOTTOMLEFT",-4,3)
+        end
+        local art=button:CreateTexture(nil,"ARTWORK")
+        art:SetSize(24,24)
+        art:SetPoint("CENTER",1,-1)
+        art:SetTexture(coinTexture)
+        local border=button:CreateTexture(nil,"OVERLAY")
+        border:SetSize(55,55)
+        border:SetPoint("TOPLEFT")
+        border:SetTexture("Interface/Minimap/MiniMap-TrackingBorder")
+        button:SetHighlightTexture("Interface/Minimap/UI-Minimap-ZoomButton-Highlight","ADD")
+        button:RegisterForClicks("LeftButtonUp")
+        button:RegisterForDrag("LeftButton")
+        local dragged
+        button:SetScript("OnMouseDown",function() dragged=false end)
+        button:SetScript("OnDragStart",function(self) dragged=true; self:StartMoving() end)
+        button:SetScript("OnDragStop",function(self)
+            self:StopMovingOrSizing()
+            local x,y=self:GetCenter()
+            local mx,my=Minimap:GetCenter()
+            if not x or not mx then return end
+            position.x,position.y=x-mx,y-my
+            self:ClearAllPoints()
+            self:SetPoint("CENTER",Minimap,"CENTER",position.x,position.y)
+        end)
+        button:SetScript("OnClick",function()
+            if dragged or not E.active then return end
+            if frame and frame:IsShown() then E.close() else E.command("") end
+        end)
+        button:SetScript("OnEnter",function(self)
+            GameTooltip:SetOwner(self,"ANCHOR_LEFT")
+            GameTooltip:SetText("Gondor Coin Exchange")
+            GameTooltip:AddLine("Click to toggle the exchange")
+            GameTooltip:AddLine("Drag to move")
+            GameTooltip:Show()
+        end)
+        button:SetScript("OnLeave",function() GameTooltip:Hide() end)
+    end
+    if minimapButton then minimapButton:SetShown(active) end
 end

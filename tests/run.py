@@ -16,4 +16,6 @@ pvp_path = root.parent / "Gondor_PvP"
 if pvp_path.is_dir():
     runtime.globals().pvpPath = pvp_path.as_posix()
 runtime.execute((root / "tests" / "exchange.lua").read_text(encoding="utf-8"))
+runtime.execute((root / "tests" / "journal.lua").read_text(encoding="utf-8"))
+runtime.execute((root / "tests" / "ui.lua").read_text(encoding="utf-8"))
 print("Gondor Coin offline tests passed.")

@@ -1,9 +1,7 @@
 local _, E = ...
 local events = CreateFrame("Frame")
 local ticker, ahButton
-GondorCoinMarket = GondorCoinMarket or {}
-GondorCoinPortfolio = GondorCoinPortfolio or {trades={}}
-E.portfolio = GondorCoinPortfolio
+local loaded, requested
 
 function E.scanStatus(message)
     E.status = message
@@ -42,10 +40,17 @@ local function activate()
     E.ah = AuctionHouseFrame and AuctionHouseFrame:IsShown()
     E.register()
     E.request()
+    E.journalSync()
+    E.showMinimap(true)
     updateAHButton()
 end
 
 events:SetScript("OnEvent", function(_, event, ...)
+    if event == "ADDON_LOADED" and (...) == "Gondor_Coin_Exchange" then
+        loaded = true
+        if requested then GondorCoinExchange.SetActive(true) end
+        return
+    end
     if not E.active then return end
     if event == "AUCTION_HOUSE_SHOW" then
         E.ah = true
@@ -66,17 +71,23 @@ events:SetScript("OnEvent", function(_, event, ...)
         local roster = E.roster()
         if roster then
             E.lastRoster = roster
-            if not E.rosterReady then E.rosterReady = true; E.request() end
+            if not E.rosterReady then E.rosterReady = true; E.request(); E.journalSync() end
         end
         E.refresh()
     end
 end)
+events:RegisterEvent("ADDON_LOADED")
 
 GondorCoinExchange = {}
 function GondorCoinExchange.SetActive(active)
+    requested = active
+    if not loaded then return end
     if E.active == active then return end
     E.active = active
     if active then
+        GondorCoinMarket = GondorCoinMarket or {}
+        if type(GondorCoinJournalBackups) ~= "table" then GondorCoinJournalBackups = {} end
+        if not E.portfolio then GondorCoinPortfolio = E.initJournal(GondorCoinPortfolio,GondorCoinJournalBackups) end
         activate()
         for _, event in ipairs({"AUCTION_HOUSE_SHOW","AUCTION_HOUSE_CLOSED","REPLICATE_ITEM_LIST_UPDATE",
             "COMMODITY_SEARCH_RESULTS_UPDATED","COMMODITY_SEARCH_RESULTS_ADDED",
@@ -86,6 +97,10 @@ function GondorCoinExchange.SetActive(active)
             E.flush()
             tick = tick + 1
             if tick % 150 == 0 then E.publish(); E.refresh() end
+            if tick % 450 == 0 then
+                E.lastRoster = E.roster() or E.lastRoster
+                E.journalSync()
+            end
         end)
     else
         E.cancelScan()
@@ -93,6 +108,8 @@ function GondorCoinExchange.SetActive(active)
         updateAHButton()
         if ticker then ticker:Cancel(); ticker = nil end
         E.stopSync()
+        E.pauseJournal()
+        E.showMinimap(false)
         E.close()
     end
 end
