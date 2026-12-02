@@ -98,7 +98,11 @@ local map = 1454
 C_Map = {GetBestMapForUnit=function() return map end,GetMapInfo=function(id)
     return {parentMapID=id==9000 and 1454 or 0}
 end}
-UnitFactionGroup = function() return "Horde" end
+local auctioneer
+UnitFactionGroup = function(unit)
+    if unit == "npc" then return auctioneer end
+    return "Horde"
+end
 C_Timer = {After=function(_, action) tasks[#tasks+1]=action end}
 C_AuctionHouse = {
     GetNumReplicateItems=function() return itemRows end,
@@ -218,6 +222,52 @@ E.cancelScan()
 emit(replicate.ScanComplete,rows)
 drain()
 assert(published==4)
+now=now+1
+Enum = {ItemClass={Tradegoods=7,Reagent=5}}
+C_Item = {
+    GetItemInfoInstant=function(id) return id,nil,nil,nil,nil,id==12363 and 7 or 4 end,
+    GetItemMaxStackSizeByID=function(id) return id==12363 and 20 or 1 end,
+}
+C_AuctionHouse.GetItemKeyInfo = function() return {isCommodity=false} end
+emit(summary.ScanStart)
+emit(summary.ScanComplete,{
+    {itemKey={itemID=12363}, minPrice=123000, totalQuantity=135},
+    {itemKey={itemID=12364}, minPrice=90000, totalQuantity=400},
+})
+drain()
+assert(E.quote(12363,now).units==135 and E.quote(12363,now).price==123000)
+assert(not E.quote(12364,now))
+assert(published==5)
+
+local full = false
+C_AuctionHouse.HasFullCommoditySearchResults = function() return full end
+C_AuctionHouse.GetNumCommoditySearchResults = function() return 2 end
+C_AuctionHouse.GetCommoditySearchResultInfo = function(_, index)
+    return index==1 and {unitPrice=125000,quantity=100} or {unitPrice=120000,quantity=1}
+end
+now=now+1
+E.captureCommodity(12363)
+assert(published==5 and E.quote(12363,now).units==135)
+full=true
+E.captureCommodity(12363)
+assert(published==6 and E.quote(12363,now).price==120000 and E.quote(12363,now).units==101)
+for _, neutralMap in ipairs({1434,1446,1452}) do
+    map=neutralMap
+    assert(not E.marketOpen() and E.startScan():find("faction"))
+    emit(summary.ScanStart)
+    emit(summary.ScanComplete,rows)
+    E.captureCommodity(12363)
+    drain()
+    assert(published==6)
+end
+map,auctioneer=1454,"Neutral"
+assert(not E.marketOpen())
+auctioneer=nil
+emit(summary.ScanStart)
+emit(summary.ScanComplete,rows)
+map=1434
+drain()
+assert(published==6)
 Auctionator = nil
 
 local loader, loads, combat, kind = {}, 0, true, "none"

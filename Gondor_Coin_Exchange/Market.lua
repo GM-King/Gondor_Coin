@@ -3,6 +3,7 @@ local capitals = {
     [1453]="Alliance", [1455]="Alliance", [1457]="Alliance",
     [1454]="Horde", [1456]="Horde", [1458]="Horde",
 }
+local neutralMarkets = { [1434]=true, [1446]=true, [1452]=true }
 function E.scope()
     local faction = UnitFactionGroup("player")
     local function rule(key)
@@ -20,10 +21,16 @@ function E.name(id)
 end
 function E.marketOpen()
     if not E.ah then return false end
+    local faction = UnitFactionGroup("player")
+    local auctioneer = UnitFactionGroup("npc")
+    if not (issecretvalue and issecretvalue(auctioneer)) and
+        (auctioneer == "Neutral" or ((auctioneer == "Alliance" or auctioneer == "Horde")
+            and auctioneer ~= faction)) then return false end
     local map = C_Map.GetBestMapForUnit("player")
     for _ = 1, 6 do
         if not map or map == 0 then return false end
-        if capitals[map] then return capitals[map] == UnitFactionGroup("player") end
+        if neutralMarkets[map] then return false end
+        if capitals[map] then return capitals[map] == faction end
         local info = C_Map.GetMapInfo(map)
         map = info and info.parentMapID
     end
@@ -95,6 +102,44 @@ function E.cancelScan()
     E.scanGeneration = (E.scanGeneration or 0) + 1
 end
 
+local function isCommodity(key)
+    local info = C_AuctionHouse.GetItemKeyInfo(key)
+    if info and info.isCommodity then return true end
+    if (key.itemSuffix or 0) ~= 0 or (key.battlePetSpeciesID or 0) ~= 0
+        or (info and (info.isEquipment or info.isPet)) then return false end
+    -- Some scan keys omit the commodity flag for stackable materials.
+    local _,_,_,_,_,class = C_Item.GetItemInfoInstant(key.itemID)
+    if not class then return nil end
+    if class ~= Enum.ItemClass.Tradegoods and class ~= Enum.ItemClass.Reagent then
+        if info then return false end
+        return nil
+    end
+    local stack = C_Item.GetItemMaxStackSizeByID(key.itemID)
+    if stack then return stack > 1 end
+end
+
+function E.captureCommodity(id)
+    if not E.active or not E.marketOpen() or E.scanState or not E.int(id,1,10000000) then return end
+    local ah = C_AuctionHouse
+    if not ah.HasFullCommoditySearchResults(id) then return end
+    local count = ah.GetNumCommoditySearchResults(id)
+    if not E.int(count,1,100000) then return end
+    local lowest, units = math.huge, 0
+    for i = 1, count do
+        local row = ah.GetCommoditySearchResultInfo(id,i)
+        if not row or not E.int(row.unitPrice,1,E.limit) or not E.int(row.quantity,1,1000000000) then return end
+        lowest, units = math.min(lowest,row.unitPrice), units+row.quantity
+    end
+    local stamp = GetServerTime()
+    local previous = E.market.latest[id]
+    if previous and previous.price == lowest and previous.units == units and stamp-previous.at < 60 then return end
+    local items = {[id]={at=stamp,price=lowest,units=units}}
+    E.applyScan(stamp,items,true)
+    E.rememberScan(stamp,items,true)
+    E.publish()
+    E.refresh()
+end
+
 -- Read distinct item keys in batches, then resolve any uncached commodity metadata.
 function E.capture(source, count, read, partial)
     if not E.active or not E.marketOpen() then return end
@@ -110,10 +155,10 @@ function E.capture(source, count, read, partial)
         if not valid() then return end
         local pending = {}
         for id, bucket in pairs(buckets) do
-            local info = C_AuctionHouse.GetItemKeyInfo(bucket.key)
-            if info and info.isCommodity then
+            local commodity = isCommodity(bucket.key)
+            if commodity then
                 items[id] = {price=math.max(1,math.floor(bucket.price+.5)), units=bucket.units, at=stamp}
-            elseif not info then
+            elseif commodity == nil then
                 pending[id] = bucket
                 if not retried then C_Item.RequestLoadItemDataByID(id) end
             end

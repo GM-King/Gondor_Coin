@@ -13,7 +13,7 @@ function E.scanStatus(message)
 end
 
 local function updateAHButton()
-    if not E.active or not E.ah or not AuctionHouseFrame or C_AddOns.IsAddOnLoaded("Auctionator") then
+    if not E.active or not AuctionHouseFrame or not E.marketOpen() or C_AddOns.IsAddOnLoaded("Auctionator") then
         if ahButton then ahButton:Hide() end
         return
     end
@@ -59,6 +59,8 @@ events:SetScript("OnEvent", function(_, event, ...)
         E.cancelScan()
         updateAHButton()
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then E.captureNative()
+    elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_ADDED" then
+        E.captureCommodity(...)
     elseif event == "CHAT_MSG_ADDON" then E.receive(...)
     elseif event == "GUILD_ROSTER_UPDATE" then
         local roster = E.roster()
@@ -77,6 +79,7 @@ function GondorCoinExchange.SetActive(active)
     if active then
         activate()
         for _, event in ipairs({"AUCTION_HOUSE_SHOW","AUCTION_HOUSE_CLOSED","REPLICATE_ITEM_LIST_UPDATE",
+            "COMMODITY_SEARCH_RESULTS_UPDATED","COMMODITY_SEARCH_RESULTS_ADDED",
             "CHAT_MSG_ADDON","GUILD_ROSTER_UPDATE","ADDON_LOADED"}) do events:RegisterEvent(event) end
         local tick = 0
         ticker = C_Timer.NewTicker(.2, function()
