@@ -10,6 +10,7 @@ local function widget(name,parent)
 end
 function methods:SetScript(name,fn) self.scripts[name]=fn end
 function methods:SetText(text) self.text=text end
+function methods:SetPoint(...) self.fields.point={...} end
 function methods:GetText() return self.text end
 function methods:SetSize(w,h)
     self.width,self.height=w,h
@@ -45,14 +46,16 @@ local now=GetServerTime()
 local E={active=true,portfolio={trades={}},market={history={},latest={},valuations={}},baskets={}}
 assert(loadfile(addonPath.."/Model.lua"))("Gondor_Coin_Exchange",E)
 assert(loadfile(addonPath.."/UI.lua"))("Gondor_Coin_Exchange",E)
-E.name=tostring
+local assetNames={[2770]="A Ore",[12363]="B Crystal",[333]="C Cloth",[444]="D Herb"}
+E.name=function(id) return assetNames[id] or tostring(id) end
 E.auctionator=function() end
 E.requestHistory=function() end
 E.journalStatus=function() return "Backups enabled." end
 E.earned=function() return 100 end
 E.valuation=function() return 1000000 end
-E.portfolio.trades={{id=2770,qty=1,price=10000},{id=12363,qty=-1,price=10000,action="short"}}
-E.market.valuations={[2770]={price=15000,at=now},[12363]={price=15000,at=now}}
+E.portfolio.trades={{id=2770,qty=1,price=10000},{id=12363,qty=-1,price=10000,action="short"},
+    {id=333,qty=3,price=5000},{id=444,qty=1,price=10000}}
+E.market.valuations={[2770]={price=15000,at=now},[12363]={price=15000,at=now},[333]={price=6000,at=now}}
 local function byText(value)
     for _,item in ipairs(objects) do if item.text==value then return item end end
 end
@@ -82,6 +85,49 @@ assert(E.portfolio.pins[pinnedID])
 assert(byText("Portfolio")).scripts.OnClick()
 assert(byText("+0.5 $GC").fields.color[2] > byText("+0.5 $GC").fields.color[1])
 assert(byText("-0.5 $GC").fields.color[1] > byText("-0.5 $GC").fields.color[2])
+local function rowOrder()
+    local order={}
+    for _,item in ipairs(objects) do
+        local row=rawget(item,"data")
+        if row and row.side and item:IsShown() then order[#order+1]=row.text:sub(1,1) end
+    end
+    return table.concat(order)
+end
+local function verifySort(title,first,second)
+    local header=assert(byText(title)).parent
+    header.scripts.OnClick()
+    assert(rowOrder()==first,title.." first direction: "..rowOrder())
+    header.scripts.OnClick()
+    assert(rowOrder()==second,title.." second direction: "..rowOrder())
+end
+assert(rowOrder()=="ABCD")
+assert(not byText("Portfolio  ·  100 $GC"))
+verifySort("Asset","DCBA","ABCD")
+verifySort("Side","ACDB","BACD")
+verifySort("Shares","CABD","ABDC")
+verifySort("Avg. entry","ABDC","CABD")
+verifySort("Market value","CABD","BACD")
+verifySort("Gain / Loss","ACBD","BCAD")
+local gainHeader=byText("Gain / Loss").parent
+local minHeaderX=gainHeader.fields.point[2]
+assert(E.portfolio.sort.column==6 and not E.portfolio.sort.descending)
+assert(byText("Gain / Loss").parent.arrow[1]:IsShown())
+assert(not byText("Asset").parent.arrow[1]:IsShown())
+local trades=E.portfolio.trades
+E.portfolio.trades={}
+E.refresh()
+assert(rowOrder()=="" and byText("No open positions."):IsShown())
+E.portfolio.trades=trades
+for id=501,522 do trades[#trades+1]={id=id,qty=1,price=10000} end
+E.refresh()
+frame.scripts.OnMouseWheel(frame,-1)
+assert(rowOrder():sub(1,1)~="B")
+gainHeader.scripts.OnClick()
+assert(rowOrder():sub(1,1)=="A")
+assert(byText("Market")).scripts.OnClick()
+assert(not gainHeader.parent:IsShown())
+assert(byText("Portfolio")).scripts.OnClick()
+assert(gainHeader.parent:IsShown() and rowOrder():sub(1,1)=="A")
 for _,item in ipairs(objects) do
     if item.fields.normal and item.fields.normal:find("SizeGrabber",1,true) then
         item.scripts.OnMouseDown(item,"LeftButton")
@@ -91,6 +137,9 @@ for _,item in ipairs(objects) do
     end
 end
 assert(E.portfolio.window.width==1100 and E.portfolio.window.height==650)
+assert(gainHeader.fields.point[2]>minHeaderX)
+local gain=assert(byText("+0.5 $GC"))
+assert(math.abs((gain.fields.point[2]+15)-(gainHeader.fields.point[2]+11+9))<.001)
 icon.scripts.OnClick()
 assert(not frame:IsShown())
 E.showMinimap(false)

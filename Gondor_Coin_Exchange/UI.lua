@@ -5,7 +5,16 @@ local investedOnly, priceOrder = false, 0
 local filterButton, sortButton, emptyList
 local sortLabels = {[0]="Name A to Z", "Price low to high", "Price high to low"}
 local assetPanel, minimapButton, portfolioHeaders, recoveryLabel
-local columnOffsets = {.43,.62,.81}
+local portfolioPanel, portfolioEmpty
+local portfolioColumns = {
+    {key="text", title="Asset", start=0},
+    {key="side", title="Side", start=.36},
+    {key="shares", title="Shares", start=.47, numeric=true},
+    {key="entry", title="Avg. entry", start=.57, numeric=true},
+    {key="value", title="Market value", start=.71, numeric=true},
+    {key="gain", title="Gain / Loss", start=.85, numeric=true},
+}
+local portfolioTop, rowHeight = 137, 27
 local coinTexture = "Interface/AddOns/Gondor_Coin_Exchange/Media/Coin"
 local prim, cursor = {line={},rect={}}, {line=0,rect=0}
 local palette = {
@@ -190,6 +199,28 @@ local function setTab(which)
     if ticket then ticket.pending=nil end
     E.refresh()
 end
+local function portfolioSort()
+    local saved=E.portfolio.sort
+    if type(saved)=="table" and portfolioColumns[saved.column] and type(saved.descending)=="boolean" then
+        return saved.column,saved.descending
+    end
+    return 1,false
+end
+
+local function sortPositions(data, column, descending)
+    local key=portfolioColumns[column].key
+    table.sort(data,function(a,b)
+        local first,second=a[key],b[key]
+        if first~=second then
+            if first==nil or second==nil then return first~=nil end
+            if descending then return first>second end
+            return first<second
+        end
+        if a.text~=b.text then return a.text<b.text end
+        return tostring(a.id)<tostring(b.id)
+    end)
+end
+
 local function build()
     frame=CreateFrame("Frame","GondorCoinExchangeFrame",UIParent,"BackdropTemplate")
     frame:SetSize(940,568)
@@ -236,10 +267,44 @@ local function build()
     button(frame,"Discord",825,-58,96,function() E.command("sync") end)
     status=font(frame,"BOTTOMLEFT",17,18)
     recoveryLabel=font(frame,"BOTTOMLEFT",17,39)
+    portfolioPanel=CreateFrame("Frame",nil,frame,"BackdropTemplate")
+    portfolioPanel:SetPoint("TOPLEFT",11,-93)
+    portfolioPanel:SetPoint("BOTTOMRIGHT",-11,54)
+    portfolioPanel:SetFrameLevel(frame:GetFrameLevel())
+    portfolioPanel:SetBackdrop({bgFile="Interface/Buttons/WHITE8x8",edgeFile="Interface/Buttons/WHITE8x8",edgeSize=1})
+    portfolioPanel:SetBackdropColor(.108,.129,.171,1)
+    portfolioPanel:SetBackdropBorderColor(.29,.35,.45,1)
+    local headerBand=portfolioPanel:CreateTexture(nil,"ARTWORK")
+    headerBand:SetPoint("TOPLEFT",1,-1)
+    headerBand:SetPoint("TOPRIGHT",-1,-1)
+    headerBand:SetHeight(34)
+    headerBand:SetColorTexture(.19,.24,.32,1)
+    portfolioEmpty=font(portfolioPanel,"TOPLEFT",13,-54)
+    portfolioEmpty:SetText("No open positions.")
     portfolioHeaders={}
-    for i,title in ipairs({"Avg. entry","Market value","Gain / Loss"}) do
-        portfolioHeaders[i]=font(frame,"TOPLEFT",0,-112)
-        portfolioHeaders[i]:SetText(title)
+    for index,column in ipairs(portfolioColumns) do
+        local header=CreateFrame("Button",nil,portfolioPanel)
+        header:SetHeight(32)
+        header.title=font(header,"LEFT",9,0,"GameFontHighlight")
+        header.title:SetText(column.title)
+        header:SetHighlightTexture("Interface/Buttons/WHITE8x8")
+        header:GetHighlightTexture():SetVertexColor(.67,.79,.94,.17)
+        header.arrow={}
+        for line=1,4 do
+            local strip=header:CreateTexture(nil,"ARTWORK")
+            strip:SetColorTexture(unpack(palette.gold))
+            strip:SetSize(line*2,1)
+            header.arrow[line]=strip
+        end
+        header:SetScript("OnClick",function()
+            local active,descending=portfolioSort()
+            local nextDescending=column.numeric==true
+            if active==index then nextDescending=not descending end
+            E.portfolio.sort={column=index,descending=nextDescending}
+            offset=0
+            E.refresh()
+        end)
+        portfolioHeaders[index]=header
     end
     assetPanel=CreateFrame("Frame",nil,frame,"BackdropTemplate")
     assetPanel:SetPoint("TOPLEFT",11,-91)
@@ -275,13 +340,16 @@ local function build()
         b.selected=b:CreateTexture(nil,"BACKGROUND")
         b.selected:SetAllPoints()
         b.selected:SetColorTexture(.22,.36,.53,1)
+        b.stripe=b:CreateTexture(nil,"BACKGROUND")
+        b.stripe:SetAllPoints()
+        b.stripe:SetColorTexture(.145,.172,.222,1)
         b.text=font(b,"LEFT",9,0,"GameFontHighlight")
         b.text:SetJustifyH("LEFT")
         b.text:SetWordWrap(false)
         b.price=font(b,"LEFT",9,-6)
         b.price:SetTextColor(unpack(palette.muted))
         b.columns={}
-        for j=1,3 do b.columns[j]=font(b,"LEFT",0,0) end
+        for j=2,#portfolioColumns do b.columns[j]=font(b,"LEFT",0,0) end
         b.pin=CreateFrame("Button",nil,b)
         b.pin:SetSize(32,24)
         b.pin:SetPoint("RIGHT",-3,0)
@@ -427,24 +495,25 @@ end
 function E.refresh()
     if not frame or not frame:IsShown() or not E.active then return end
     local data,marketMode = {},tab=="Market"
+    local portfolioMode=tab=="Portfolio"
+    labels.heading:SetShown(not portfolioMode)
+    labels.sub:SetShown(not portfolioMode)
     labels.sub:ClearAllPoints()
     labels.sub:SetPoint("TOPLEFT",marketMode and 280 or 450,-127)
     local positions,cash,locked = E.holdings()
-    labels.cash:SetText(cash and ("Available  "..E.money(cash-locked)..
-        (locked>0 and ("  ·  Locked  "..E.money(locked)) or "")) or "Enable Gondor PvP for your balance")
+    local balance=cash and ("Available  "..E.money(cash-locked)..
+        ((portfolioMode or locked>0) and ("  ·  Locked  "..E.money(locked)) or "")) or "Enable Gondor PvP for your balance"
+    if portfolioMode then balance=balance.."  ·  Net worth  "..E.money(E.valuation()) end
+    labels.cash:SetText(balance)
     chart:SetShown(marketMode)
     assetPanel:SetShown(marketMode)
-    local portfolioMode=tab=="Portfolio"
+    portfolioPanel:SetShown(portfolioMode)
+    portfolioEmpty:Hide()
     local recovery, blocked=E.journalStatus()
     recoveryLabel:SetText(recovery)
     recoveryLabel:SetTextColor(unpack(blocked and palette.gold or palette.muted))
     recoveryLabel:SetShown(portfolioMode)
     local rowWidth=frame:GetWidth()-34
-    for index, header in ipairs(portfolioHeaders) do
-        header:ClearAllPoints()
-        header:SetPoint("TOPLEFT",24+rowWidth*columnOffsets[index],-112)
-        header:SetShown(portfolioMode)
-    end
     search:SetShown(marketMode)
     filterButton:SetShown(marketMode)
     sortButton:SetShown(marketMode)
@@ -470,11 +539,20 @@ function E.refresh()
         ticket.confirm:SetShown(ticket.pending~=nil)
         chartDraw()
     elseif tab=="Portfolio" then
-        local value=E.valuation()
-        labels.heading:SetText("Portfolio  ·  "..E.money(value))
-        labels.sub:SetText("Position")
-        labels.sub:ClearAllPoints()
-        labels.sub:SetPoint("TOPLEFT",17,-112)
+        local active,descending=portfolioSort()
+        for index,header in ipairs(portfolioHeaders) do
+            local start=portfolioColumns[index].start
+            local nextColumn=portfolioColumns[index+1]
+            header:ClearAllPoints()
+            header:SetPoint("TOPLEFT",4+rowWidth*start,-2)
+            header:SetWidth(rowWidth*((nextColumn and nextColumn.start or 1)-start))
+            header.title:SetTextColor(unpack(index==active and palette.gold or palette.paper))
+            for line,strip in ipairs(header.arrow) do
+                strip:ClearAllPoints()
+                strip:SetPoint("RIGHT",-8,descending and line-2.5 or 2.5-line)
+                strip:SetShown(index==active)
+            end
+        end
         for id,p in pairs(positions) do
             if p.qty~=0 then
                 local q=E.market.valuations[id]
@@ -483,11 +561,12 @@ function E.refresh()
                 local short=p.qty<0
                 local qty=math.abs(p.qty)
                 local gain=val and (short and p.basis+val or val-p.basis)
-                data[#data+1]={text=("%s  ·  %s %d"):format(name,short and "Short" or "Long",qty),
-                    entry=E.money(p.basis/qty), value=E.money(val), gain=gain}
+                data[#data+1]={id=id,text=name,side=short and "Short" or "Long",shares=qty,
+                    entry=p.basis/qty,value=val,gain=gain}
             end
         end
-        table.sort(data,function(a,b) return a.text<b.text end)
+        sortPositions(data,active,descending)
+        portfolioEmpty:SetShown(#data==0)
     else
         data=E.standings()
         labels.heading:SetText("Guild Standings")
@@ -497,8 +576,8 @@ function E.refresh()
                 row.oldest>0 and GetServerTime()-row.oldest>=E.day and "  ·  Stale price" or "")
         end
     end
-    local top=marketMode and 156 or 130
-    local visible=math.floor((frame:GetHeight()-top-(portfolioMode and 45 or 28))/27)
+    local top=marketMode and 156 or portfolioMode and portfolioTop or 130
+    local visible=math.floor((frame:GetHeight()-top-(portfolioMode and 56 or 28))/rowHeight)
     frame.maxOffset=math.max(0,#data-visible)
     offset=math.min(offset,frame.maxOffset)
     for i=#rows+1,math.min(#data,visible) do frame.createRow(i) end
@@ -509,36 +588,39 @@ function E.refresh()
         b.pin:SetShown(marketMode and row~=nil)
         b.price:SetShown(marketMode and row~=nil)
         b.selected:SetShown(marketMode and row~=nil and row.id==selected)
-        for _,column in ipairs(b.columns) do column:SetShown(portfolioMode and row~=nil) end
+        b.stripe:SetShown(portfolioMode and row~=nil and (i+offset)%2==0)
+        for _,column in pairs(b.columns) do column:SetShown(portfolioMode and row~=nil) end
         b:SetWidth(portfolioMode and rowWidth or tab=="Guild Standings" and 400 or 232)
         if b.layoutTab~=tab or b.layoutWidth~=rowWidth then
             b.layoutTab,b.layoutWidth=tab,rowWidth
             b:ClearAllPoints()
-            b:SetPoint("TOPLEFT",15,(marketMode and -156 or -130)-(i-1)*27)
+            b:SetPoint("TOPLEFT",15,-top-(i-1)*rowHeight)
             b.text:ClearAllPoints()
             b.text:SetPoint("LEFT",9,marketMode and 6 or 0)
             if marketMode then b.text:SetPoint("RIGHT",-55,6) end
             if portfolioMode then
-                b.text:SetPoint("RIGHT",-(rowWidth*(1-columnOffsets[1])+5),0)
-                for index,column in ipairs(b.columns) do
+                b.text:SetPoint("RIGHT",-(rowWidth*(1-portfolioColumns[2].start)+5),0)
+                for index,column in pairs(b.columns) do
                     column:ClearAllPoints()
-                    column:SetPoint("LEFT",9+rowWidth*columnOffsets[index],0)
+                    column:SetPoint("LEFT",9+rowWidth*portfolioColumns[index].start,0)
                 end
             end
         end
         if row then
             b.text:SetText(row.text)
-            b.text:SetTextColor(unpack((row.pinned or row.own or row.id==selected) and palette.gold or palette.paper))
+            b.text:SetTextColor(unpack((row.pinned or row.own or (marketMode and row.id==selected)) and palette.gold or palette.paper))
             if marketMode then
                 for _, part in ipairs(b.pin.mark) do
                     part:SetColorTexture(unpack(row.pinned and palette.gold or palette.muted))
                 end
                 b.price:SetText(E.money(row.price))
             elseif portfolioMode then
-                b.columns[1]:SetText(row.entry)
-                b.columns[2]:SetText(row.value)
-                b.columns[3]:SetText((row.gain and row.gain>0 and "+" or "")..E.money(row.gain))
-                b.columns[3]:SetTextColor(unpack(row.gain and
+                b.columns[2]:SetText(row.side)
+                b.columns[3]:SetText(tostring(row.shares))
+                b.columns[4]:SetText(E.money(row.entry))
+                b.columns[5]:SetText(E.money(row.value))
+                b.columns[6]:SetText((row.gain and row.gain>0 and "+" or "")..E.money(row.gain))
+                b.columns[6]:SetTextColor(unpack(row.gain and
                     (row.gain>0 and palette.up or row.gain<0 and palette.down or palette.paper) or palette.muted))
             end
         end
