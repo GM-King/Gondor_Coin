@@ -1,9 +1,32 @@
 local _, E = ...
 local events = CreateFrame("Frame")
-local ticker
+local ticker, ahButton
 GondorCoinMarket = GondorCoinMarket or {}
 GondorCoinPortfolio = GondorCoinPortfolio or {trades={}}
 E.portfolio = GondorCoinPortfolio
+
+function E.scanStatus(message)
+    E.status = message
+    if ahButton then ahButton:SetEnabled(not E.scanState) end
+    if E.ah then print("Gondor Coin: " .. message) end
+    E.refresh()
+end
+
+local function updateAHButton()
+    if not E.active or not E.ah or not AuctionHouseFrame or C_AddOns.IsAddOnLoaded("Auctionator") then
+        if ahButton then ahButton:Hide() end
+        return
+    end
+    if not ahButton then
+        ahButton = CreateFrame("Button",nil,AuctionHouseFrame,"UIPanelButtonTemplate")
+        ahButton:SetSize(155,23)
+        ahButton:SetPoint("TOPLEFT",AuctionHouseFrame,"TOPLEFT",68,-7)
+        ahButton:SetText("Gondor Coin Full Scan")
+        ahButton:SetScript("OnClick",function() E.scanStatus(E.startScan()) end)
+    end
+    ahButton:Show()
+    ahButton:SetEnabled(not E.scanState)
+end
 
 local function activate()
     E.marketKey = E.scope()
@@ -17,14 +40,20 @@ local function activate()
     E.ah = AuctionHouseFrame and AuctionHouseFrame:IsShown()
     E.register()
     E.request()
+    updateAHButton()
 end
 
 events:SetScript("OnEvent", function(_, event, ...)
     if not E.active then return end
-    if event == "AUCTION_HOUSE_SHOW" then E.ah = true
+    if event == "AUCTION_HOUSE_SHOW" then
+        E.ah = true
+        C_Timer.After(0,updateAHButton)
+    elseif event == "ADDON_LOADED" then updateAHButton()
     elseif event == "AUCTION_HOUSE_CLOSED" then
         E.ah = false
+        E.scanState = nil
         E.scanGeneration = (E.scanGeneration or 0) + 1
+        updateAHButton()
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then E.capture()
     elseif event == "CHAT_MSG_ADDON" then E.receive(...)
     elseif event == "GUILD_ROSTER_UPDATE" then
@@ -44,7 +73,7 @@ function GondorCoinExchange.SetActive(active)
     if active then
         activate()
         for _, event in ipairs({"AUCTION_HOUSE_SHOW","AUCTION_HOUSE_CLOSED","REPLICATE_ITEM_LIST_UPDATE",
-            "CHAT_MSG_ADDON","GUILD_ROSTER_UPDATE"}) do events:RegisterEvent(event) end
+            "CHAT_MSG_ADDON","GUILD_ROSTER_UPDATE","ADDON_LOADED"}) do events:RegisterEvent(event) end
         local tick = 0
         ticker = C_Timer.NewTicker(.2, function()
             E.flush()
@@ -52,8 +81,10 @@ function GondorCoinExchange.SetActive(active)
             if tick % 150 == 0 then E.publish(); E.refresh() end
         end)
     else
+        E.scanState = nil
         E.scanGeneration = (E.scanGeneration or 0) + 1
         events:UnregisterAllEvents()
+        updateAHButton()
         if ticker then ticker:Cancel(); ticker = nil end
         E.stopSync()
         E.close()

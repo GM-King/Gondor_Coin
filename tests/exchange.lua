@@ -93,19 +93,31 @@ assert(#packets==1)
 E.receive(packets[1][1],packets[1][2],packets[1][3],"Third")
 assert(E.market.latest[13463].at==remoteAt)
 assert(not E.quote(13463,now))
+E.receive("GondorCoin1","P|3:PvP:Horde|"..(now-1).."|1|1|2771,123,124;","GUILD","Third")
+assert(E.market.latest[13463].at==remoteAt)
 local tasks, published, itemRows = {}, 0, 501
-C_Map = {GetBestMapForUnit=function() return 85 end}
+local map = 1454
+C_Map = {GetBestMapForUnit=function() return map end,GetMapInfo=function(id)
+    return {parentMapID=id==9000 and 1454 or 0}
+end}
 UnitFactionGroup = function() return "Horde" end
 C_Timer = {After=function(_, action) tasks[#tasks+1]=action end}
 C_AuctionHouse = {
     GetNumReplicateItems=function() return itemRows end,
-    GetReplicateItemInfo=function(_, index)
+    GetReplicateItemInfo=function(index)
         return nil,nil,2,nil,nil,nil,nil,nil,nil,20,nil,nil,nil,nil,nil,nil,2770
     end,
     GetItemKeyInfo=function() return {isCommodity=true} end,
     MakeItemKey=function(id) return {itemID=id} end,
 }
 E.ah = true
+E.scanStatus = function(message) E.status=message end
+map = 1434 -- Stranglethorn Vale is outside the faction market.
+assert(not E.marketOpen())
+map = 1454
+assert(E.marketOpen())
+map = 9000
+assert(E.marketOpen())
 E.rememberScan = function() published=published+1 end
 E.capture()
 assert(#tasks==1 and published==0)
@@ -116,6 +128,19 @@ E.ah, now = true, now+1
 E.capture()
 while #tasks>0 do table.remove(tasks,1)() end
 assert(published==1 and E.market.latest[2770].units==1002)
+local requested, delegated = 0, 0
+C_AuctionHouse.ReplicateItems = function() requested=requested+1 end
+assert(E.startScan():find("Waiting") and requested==1)
+assert(E.startScan():find("progress") and requested==1)
+table.remove(tasks,1)()
+assert(E.status:find("did not return"))
+assert(E.startScan():find("cooldown") and requested==1)
+Auctionator = {State={FullScanFrameRef={
+    CanInitiate=function() return true end,
+    InitiateScan=function() delegated=delegated+1 end,
+}}}
+assert(E.startScan():find("Waiting") and requested==1 and delegated==1)
+Auctionator = nil
 
 local loader, loads, combat, kind = {}, 0, true, "none"
 CreateFrame = function() return loader end

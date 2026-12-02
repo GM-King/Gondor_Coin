@@ -195,7 +195,7 @@ local function build()
     for i, title in ipairs({"Market","Portfolio","Guild Standings"}) do
         button(frame,title,16+(i-1)*114,-58,107,function() setTab(title) end)
     end
-    button(frame,"Sync at AH",726,-58,93,function() E.status=E.startScan(); E.refresh() end)
+    button(frame,"Sync at AH",726,-58,93,function() E.scanStatus(E.startScan()) end)
     button(frame,"Discord",825,-58,96,function() E.command("sync") end)
     status=font(frame,"BOTTOMLEFT",17,18)
     search=CreateFrame("EditBox",nil,frame,"InputBoxTemplate")
@@ -381,7 +381,7 @@ function E.command(input)
         local chunks,errorMessage=E.export()
         if chunks then copyBox("Copy into Discord /war sync",chunks,false)
         else E.status=errorMessage end
-    elseif input=="scan" then E.status=E.startScan()
+    elseif input=="scan" then E.scanStatus(E.startScan())
     else setTab("Market"); E.requestHistory(selected) end
     E.refresh()
 end

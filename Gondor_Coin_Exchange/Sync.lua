@@ -190,7 +190,7 @@ function E.standings()
     end
     return rows
 end
-local function sendScan(stamp, items)
+local function sendScan(stamp, items, partial)
     local records = {}
     for id, q in pairs(items) do records[#records+1] = table.concat({id,q.price,q.units},",") end
     table.sort(records)
@@ -203,13 +203,17 @@ local function sendScan(stamp, items)
     chunks[#chunks+1] = line
     if #chunks > 2048 then return end
     for i, chunk in ipairs(chunks) do
-        send("Q", table.concat({stamp,i,#chunks,chunk},"|"))
+        send(partial and "P" or "Q", table.concat({stamp,i,#chunks,chunk},"|"))
     end
 end
-function E.rememberScan(stamp, items)
+function E.rememberScan(stamp, items, partial)
     local market = E.market
-    if not market.scanAt or stamp >= market.scanAt then market.scanAt, market.scan = stamp, items end
-    sendScan(stamp, items)
+    if partial then
+        market.partialScanAt, market.partialScan = stamp, items
+    elseif not market.scanAt or stamp >= market.scanAt then
+        market.scanAt, market.scan = stamp, items
+    end
+    sendScan(stamp, items, partial)
 end
 function E.request()
     send("H", tostring(E.market.scanAt or 0))
@@ -238,6 +242,10 @@ function E.receive(p, data, channel, sender)
         E.lastResponse = now
         if E.market.scanAt and E.market.scanAt > (tonumber(body) or 0) and now - E.market.scanAt < E.day then
             sendScan(E.market.scanAt, E.market.scan)
+        end
+        if E.market.partialScanAt and E.market.partialScanAt > math.max(tonumber(body) or 0,E.market.scanAt or 0)
+            and now - E.market.partialScanAt < E.day then
+            sendScan(E.market.partialScanAt, E.market.partialScan, true)
         end
         for id, r in pairs(E.market.ranks) do
             if roster[id] then sendRank("B", r) end
@@ -299,11 +307,11 @@ function E.receive(p, data, channel, sender)
             or (linked ~= "-" and (#linked ~= 24 or not linked:match("^[a-f0-9]+$"))) then return end
         report(roster[key(name)],at,total,oldest,linked)
         E.refresh()
-    elseif kind == "Q" then
+    elseif kind == "Q" or kind == "P" then
         local at, part, count, list = body:match("^(%d+)|(%d+)|(%d+)|([%d,;]+)$")
         at,part,count = tonumber(at),tonumber(part),tonumber(count)
         if not E.int(at, now-30*E.day, now) or not E.int(count,1,2048) or not E.int(part,1,count) then return end
-        local id = sender .. "|" .. at
+        local id = sender .. "|" .. kind .. "|" .. at
         local batch = pending[id]
         if not batch then
             local size = 0
@@ -326,8 +334,14 @@ function E.receive(p, data, channel, sender)
                 items[item] = {at=at,price=price,units=units}
             end
         end
-        E.applyScan(at,items)
-        if not E.market.scanAt or at > E.market.scanAt then E.market.scanAt,E.market.scan = at,items end
+        E.applyScan(at,items,kind=="P")
+        if kind=="P" then
+            if not E.market.partialScanAt or at > E.market.partialScanAt then
+                E.market.partialScanAt,E.market.partialScan = at,items
+            end
+        elseif not E.market.scanAt or at > E.market.scanAt then
+            E.market.scanAt,E.market.scan = at,items
+        end
         E.publish()
         E.refresh()
     end

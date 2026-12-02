@@ -1,5 +1,5 @@
 ## Interface: 16001
 ## Title: Gondor Coin
 ## Notes: Guild commodity exchange
-## Version: 0.1.0
+## Version: 0.1.1
 Loader.lua

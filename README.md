@@ -6,7 +6,7 @@ A WoW Forever 1.60.1 investment addon for **Gondor Calls For Raid**. It uses ear
 
 Copy the two addon folders, `Gondor_Coin` and `Gondor_Coin_Exchange`, into Forever's `Interface/AddOns`, or run `Install.ps1 -AddOns <path>`. Enable both and Gondor PvP at character selection. Auctionator is optional. Use `/gc` for the market or `/gc ranks` for Guild Standings.
 
-1. Visit your faction's capital-city AH and choose **Sync at AH**, or run a full Auctionator scan there. Replicate scans share WoW's cooldown. The exchange also receives guildmates’ completed observations.
+1. Visit your faction's capital-city AH. Click **Gondor Coin Full Scan** in the Auction House window, or run Auctionator’s **Full Scan** if you have Auctionator installed. **Sync at AH** in `/gc` also starts the scan. Leave the AH window open until the chat reports that prices synced. Full scans share WoW's cooldown. The exchange also receives guildmates’ completed observations.
 2. Select a commodity or an index. Use **Candles**, **Line** or **Supply** to inspect its history. Hover over a plotted bar to inspect its timestamp, quote and listed units.
 3. Enter a share count, choose **Buy shares** or **Sell shares**, and review the total before confirming. Both directions close when there are fewer than 101 listed units or the completed scan reaches 24 hours old.
 
