@@ -29,7 +29,15 @@ function E.marketOpen()
     end
     return false
 end
+function E.useLowestBuyout(market)
+    if market.priceMethod == "lowest-buyout" then return end
+    market.priceMethod = "lowest-buyout"
+    market.latest = {}
+    market.scanAt, market.scan = nil, nil
+    market.partialScanAt, market.partialScan = nil, nil
+end
 function E.addQuote(id, q, historyOnly)
+    q.method = "lowest-buyout"
     local market = E.market
     local valuation = market.valuations[id]
     if not historyOnly and q.price > 0 and not q.bad and (not valuation or q.at > valuation.at
@@ -73,86 +81,180 @@ function E.applyScan(stamp, items, partial)
         if units then E.addQuote(id, {at=stamp, price=price, units=units, bad=bad}) end
     end
 end
-function E.capture()
-    if not E.marketOpen() then return end
-    local stamp, levels, items = GetServerTime(), {}, {}
-    local count = C_AuctionHouse.GetNumReplicateItems()
-    if not E.int(count, 0, 1000000) then return end
+local function auctionatorScanner()
+    local a = Auctionator
+    if not a or not a.State or not a.Config or not a.Config.Options or not E.auctionatorBus then return end
+    if a.Config.Get(a.Config.Options.REPLICATE_SCAN) then
+        return a.State.FullScanFrameRef, "replicate"
+    end
+    return a.State.IncrementalScanFrameRef, "summary"
+end
+
+function E.cancelScan()
+    E.scanState, E.auctionatorScan = nil, nil
     E.scanGeneration = (E.scanGeneration or 0) + 1
-    local generation, index = E.scanGeneration, 0
-    local partial, retried, pending = false, false, {}
+end
+
+-- Read distinct item keys in batches, then resolve any uncached commodity metadata.
+function E.capture(source, count, read, partial)
+    if not E.active or not E.marketOpen() then return end
+    E.cancelScan()
+    local generation, stamp = E.scanGeneration, GetServerTime()
     E.scanState = "reading"
-    E.scanStatus("Reading auction listings…")
+    E.scanStatus("Reading " .. source .. " scan results…")
+    local buckets, items, index = {}, {}, 1
     local function valid()
         return E.active and E.marketOpen() and E.scanGeneration == generation
     end
-    local function finish()
+    local function finish(retried)
         if not valid() then return end
-        for id, rows in pairs(levels) do
-            local info = C_AuctionHouse.GetItemKeyInfo(C_AuctionHouse.MakeItemKey(id))
+        local pending = {}
+        for id, bucket in pairs(buckets) do
+            local info = C_AuctionHouse.GetItemKeyInfo(bucket.key)
             if info and info.isCommodity then
-                local price, units = E.mark(rows)
-                items[id] = {price=price, units=units, at=stamp}
+                items[id] = {price=math.max(1,math.floor(bucket.price+.5)), units=bucket.units, at=stamp}
             elseif not info then
-                pending[id] = rows
+                pending[id] = bucket
                 if not retried then C_Item.RequestLoadItemDataByID(id) end
             end
         end
         if next(pending) and not retried then
-            levels, pending, retried = pending, {}, true
-            C_Timer.After(2, finish)
+            buckets = pending
+            C_Timer.After(2,function() finish(true) end)
             return
         end
         partial = partial or next(pending) ~= nil
         E.scanState = nil
-        if count > 0 and not next(items) then
-            E.scanStatus("Scan found no usable commodity data. Previous quotes kept.")
+        if (count > 0 or partial) and not next(items) then
+            E.scanStatus(source .. " scan returned no usable commodity data. Previous quotes kept.")
             return
+        end
+        local imported, eligible = 0, 0
+        for _, q in pairs(items) do
+            imported = imported + 1
+            if q.units > 100 then eligible = eligible + 1 end
         end
         E.applyScan(stamp, items, partial)
         E.rememberScan(stamp, items, partial)
         E.publish()
-        E.scanStatus(partial and "Available commodity prices synced. Some listings were unreadable."
-            or "Auction prices synced.")
+        local note = partial and " · Some listings were unavailable" or ""
+        E.scanStatus(("%s scan imported %d commodities · %d eligible to trade%s"):format(source,imported,eligible,note))
     end
     local function collect()
         if not valid() then return end
-        local bound = math.min(index + 500, count)
-        for i = index, bound - 1 do
-            local _, _, units, _, _, _, _, _, _, buyout, _, _, _, _, _, _, id = C_AuctionHouse.GetReplicateItemInfo(i)
-            if not E.int(id, 1, 10000000) then
+        local last = math.min(index+249,count)
+        for i=index,last do
+            local key, price, units = read(i)
+            local id = key and key.itemID
+            if not E.int(id,1,10000000) or not E.int(units,0,1000000000)
+                or type(price) ~= "number" or not (price >= 0 and price <= E.limit) then
                 partial = true
-            elseif (not C_Item or not C_Item.DoesItemExistByID or C_Item.DoesItemExistByID(id))
-                and E.int(units, 1, 100000000) and E.int(buyout, 1, E.limit) then
-                local rows = levels[id]
-                if not rows then rows = {}; levels[id] = rows end
-                rows[#rows+1] = {buyout / units, units}
+            elseif price > 0 and units > 0 then
+                local bucket = buckets[id]
+                if bucket then
+                    bucket.price = math.min(bucket.price,price)
+                    bucket.units = bucket.units + units
+                else
+                    buckets[id] = {price=price,units=units,key=key}
+                end
             end
         end
-        index = bound
-        C_Timer.After(.01, index < count and collect or finish)
+        index = last+1
+        if index <= count then C_Timer.After(.01,collect) else finish(false) end
     end
-    collect()
+    C_Timer.After(0,collect)
 end
+
+local function replicateListing(units,buyout,id)
+    if not E.int(id,1,10000000) or not E.int(units,0,1000000000) or not E.int(buyout,0,E.limit) then return end
+    return C_AuctionHouse.MakeItemKey(id), units > 0 and buyout/units or 0, units
+end
+
+function E.captureNative()
+    if E.auctionatorBus or E.scanState ~= "native" then return end
+    local count = C_AuctionHouse.GetNumReplicateItems()
+    if not E.int(count,0,1000000) then return end
+    E.capture("Auction House full", count, function(i)
+        local _,_,units,_,_,_,_,_,_,buyout,_,_,_,_,_,_,id = C_AuctionHouse.GetReplicateItemInfo(i-1)
+        return replicateListing(units,buyout,id)
+    end)
+end
+
+local listener = {}
+function E.connectAuctionator()
+    local a = Auctionator
+    if not a or E.auctionatorBus or not a.EventBus or not a.FullScan or not a.IncrementalScan
+        or not a.FullScan.Events or not a.IncrementalScan.Events then return end
+    local handlers, names = {}, {}
+    local function register(kind, events)
+        for _, action in ipairs({"ScanStart","ScanComplete","ScanFailed"}) do
+            local event = events[action]
+            if not event then return end
+            names[#names+1] = event
+            handlers[event] = {kind=kind, action=action}
+        end
+    end
+    register("replicate",a.FullScan.Events)
+    register("summary",a.IncrementalScan.Events)
+    if #names ~= 6 then return end
+    function listener:ReceiveEvent(event, rows)
+        if not E.active or not E.marketOpen() then return end
+        local info = handlers[event]
+        if info.action == "ScanStart" then
+            E.cancelScan()
+            E.auctionatorScan = info.kind
+            E.scanState = "auctionator"
+            E.scanStatus("Waiting for Auctionator scan results…")
+        elseif E.auctionatorScan == info.kind then
+            E.cancelScan()
+            if info.action == "ScanFailed" or type(rows) ~= "table" then
+                E.scanStatus("Auctionator scan failed. Previous quotes kept.")
+            elseif info.kind == "summary" then
+                E.capture("Auctionator summary",#rows,function(i)
+                    local row = rows[i]
+                    if row then return row.itemKey,row.minPrice,row.totalQuantity end
+                end)
+            else
+                local complete = #rows == C_AuctionHouse.GetNumReplicateItems()
+                E.capture("Auctionator full",#rows,function(i)
+                    local raw = rows[i] and rows[i].replicateInfo
+                    if raw then return replicateListing(raw[3],raw[10],raw[17]) end
+                end,not complete)
+            end
+        end
+    end
+    a.EventBus:Register(listener,names)
+    E.auctionatorBus = a.EventBus
+end
+
 function E.startScan()
     if not E.marketOpen() then return "Open a faction auction house in a capital city to sync." end
-    if E.scanState then return "Full scan in progress." end
-    local auctionator = Auctionator and Auctionator.State and Auctionator.State.FullScanFrameRef
-    if auctionator and type(auctionator.CanInitiate) == "function" and type(auctionator.InitiateScan) == "function" then
-        if not auctionator:CanInitiate() then return "Auctionator full scan is busy or on cooldown." end
-    else
-        local remaining = 900 - (GetServerTime() - (E.market.lastRequest or 0))
-        if remaining > 0 then return ("Full scan cooldown: %d min %02d sec."):format(math.floor(remaining/60),remaining%60) end
+    if E.scanState then return E.status or "Full scan in progress." end
+    E.connectAuctionator()
+    local scanner, kind = auctionatorScanner()
+    if E.auctionatorBus then
+        if not scanner then return "Auctionator is still opening. Try Sync at AH again." end
+        if scanner.inProgress or scanner.doingFullScan then
+            E.auctionatorScan, E.scanState = kind, "auctionator"
+            return "Following the Auctionator scan already in progress…"
+        end
+        if kind == "replicate" and not scanner:CanInitiate() then
+            return "Auctionator full scan is on cooldown."
+        end
+        scanner:InitiateScan()
+        return E.status
     end
+
+    local remaining = 900 - (GetServerTime() - (E.market.lastRequest or 0))
+    if remaining > 0 then return ("Full scan cooldown: %d min %02d sec."):format(math.floor(remaining/60),remaining%60) end
     E.market.lastRequest = GetServerTime()
-    E.scanState = "waiting"
-    E.scanGeneration = (E.scanGeneration or 0) + 1
+    E.cancelScan()
+    E.scanState = "native"
     local generation = E.scanGeneration
-    if auctionator and type(auctionator.InitiateScan) == "function" then auctionator:InitiateScan()
-    else C_AuctionHouse.ReplicateItems() end
-    C_Timer.After(25, function()
-        if E.scanGeneration ~= generation or E.scanState ~= "waiting" then return end
-        E.scanState = nil
+    C_AuctionHouse.ReplicateItems()
+    C_Timer.After(25,function()
+        if E.scanGeneration ~= generation or E.scanState ~= "native" then return end
+        E.cancelScan()
         E.scanStatus("The Auction House did not return a full scan. Check the scan cooldown and try again.")
     end)
     return "Waiting for the Auction House full scan…"

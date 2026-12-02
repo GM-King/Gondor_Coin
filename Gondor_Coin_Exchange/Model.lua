@@ -11,15 +11,6 @@ end
 function E.money(n)
     return n and string.format("%.4f $GC", n / 10000):gsub("0+ %$GC$", " $GC"):gsub("%. %$GC$", " $GC") or "Unavailable"
 end
-function E.mark(levels)
-    table.sort(levels, function(a, b) return a[1] < b[1] end)
-    local count, cost, depth = 0, 0, 0
-    for _, level in ipairs(levels) do
-        local take = math.min(level[2], 100 - depth)
-        cost, depth, count = cost + level[1] * take, depth + take, count + level[2]
-    end
-    return depth > 0 and math.max(1, math.floor(cost / depth + .5)) or 0, count
-end
 function E.quote(id, stamp)
     local q = E.market.latest[id]
     if not q or stamp - q.at >= E.day then

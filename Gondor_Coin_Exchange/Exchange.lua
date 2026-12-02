@@ -36,6 +36,8 @@ local function activate()
         GondorCoinMarket[E.marketKey] = market
     end
     E.market = market
+    E.useLowestBuyout(market)
+    E.connectAuctionator()
     E.lastRoster = E.roster()
     E.ah = AuctionHouseFrame and AuctionHouseFrame:IsShown()
     E.register()
@@ -47,14 +49,16 @@ events:SetScript("OnEvent", function(_, event, ...)
     if not E.active then return end
     if event == "AUCTION_HOUSE_SHOW" then
         E.ah = true
+        E.connectAuctionator()
         C_Timer.After(0,updateAHButton)
-    elseif event == "ADDON_LOADED" then updateAHButton()
+    elseif event == "ADDON_LOADED" then
+        E.connectAuctionator()
+        updateAHButton()
     elseif event == "AUCTION_HOUSE_CLOSED" then
         E.ah = false
-        E.scanState = nil
-        E.scanGeneration = (E.scanGeneration or 0) + 1
+        E.cancelScan()
         updateAHButton()
-    elseif event == "REPLICATE_ITEM_LIST_UPDATE" then E.capture()
+    elseif event == "REPLICATE_ITEM_LIST_UPDATE" then E.captureNative()
     elseif event == "CHAT_MSG_ADDON" then E.receive(...)
     elseif event == "GUILD_ROSTER_UPDATE" then
         local roster = E.roster()
@@ -81,8 +85,7 @@ function GondorCoinExchange.SetActive(active)
             if tick % 150 == 0 then E.publish(); E.refresh() end
         end)
     else
-        E.scanState = nil
-        E.scanGeneration = (E.scanGeneration or 0) + 1
+        E.cancelScan()
         events:UnregisterAllEvents()
         updateAHButton()
         if ticker then ticker:Cancel(); ticker = nil end

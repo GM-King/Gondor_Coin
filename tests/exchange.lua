@@ -8,8 +8,6 @@ UnitGUID = function() return "Player-6801-ABCD" end
 for _, file in ipairs({"Model","PvP","Market","Sync"}) do
     assert(loadfile(addonPath .. "/" .. file .. ".lua"))("Gondor_Coin_Exchange", E)
 end
-local price, units = E.mark({{100,1},{1000,99},{2000,42}})
-assert(price == 991 and units == 142)
 E.portfolio = {trades={}}
 E.market = {latest={},history={},valuations={},ranks={}}
 E.marketKey = "3:PvP:Horde"
@@ -64,17 +62,17 @@ assert(#E.candles(E.market.history[2770],E.day,now-86400) == 1)
 E.lastRoster = {["test-member"]="Test-Member",alt="Alt",third="Third"}
 GetNumGuildMembers = function() return 0 end
 local group = "0123456789abcdef01234567"
-E.receive("GondorCoin1","R|3:PvP:Horde|Alt|"..now.."|100|0|"..group,"GUILD","Alt")
-E.receive("GondorCoin1","B|3:PvP:Horde|Test-Member|"..now.."|120|0|"..group,"GUILD","Alt")
-E.receive("GondorCoin1","R|3:PvP:Horde|Third|"..now.."|220|0|-","GUILD","Third")
+E.receive("GondorCoin2","R|3:PvP:Horde|Alt|"..now.."|100|0|"..group,"GUILD","Alt")
+E.receive("GondorCoin2","B|3:PvP:Horde|Test-Member|"..now.."|120|0|"..group,"GUILD","Alt")
+E.receive("GondorCoin2","R|3:PvP:Horde|Third|"..now.."|220|0|-","GUILD","Third")
 local rows = E.standings()
 assert(#rows==2 and rows[1].total==220 and rows[1].rank==1 and rows[2].rank==1)
 E.lastRoster.alt = nil
 assert(E.standings()[2].total==120)
 local old = now-100
-E.receive("GondorCoin1","R|3:PvP:Horde|Third|"..old.."|999|0|-","GUILD","Third")
+E.receive("GondorCoin2","R|3:PvP:Horde|Third|"..old.."|999|0|-","GUILD","Third")
 assert(E.standings()[1].total==220)
-E.receive("GondorCoin1","Q|3:PvP:Horde|"..now.."|1|2|2770,50,999;","GUILD","Third")
+E.receive("GondorCoin2","Q|3:PvP:Horde|"..now.."|1|2|2770,50,999;","GUILD","Third")
 assert(E.market.latest[2770].units == 100)
 local packets = {}
 C_ChatInfo = {SendAddonMessage=function(prefix, packet, channel)
@@ -82,7 +80,7 @@ C_ChatInfo = {SendAddonMessage=function(prefix, packet, channel)
 end}
 E.stopSync()
 E.requestHistory(2770)
-E.receive("GondorCoin1","K|3:PvP:Horde|2770|"..now..",50,999,0;","GUILD","Third")
+E.receive("GondorCoin2","K|3:PvP:Horde|2770|"..now..",50,999,0;","GUILD","Third")
 assert(E.market.history[2770][2].price==50)
 assert(E.market.latest[2770].units==100 and E.market.valuations[2770].price==20000)
 E.stopSync()
@@ -93,7 +91,7 @@ assert(#packets==1)
 E.receive(packets[1][1],packets[1][2],packets[1][3],"Third")
 assert(E.market.latest[13463].at==remoteAt)
 assert(not E.quote(13463,now))
-E.receive("GondorCoin1","P|3:PvP:Horde|"..(now-1).."|1|1|2771,123,124;","GUILD","Third")
+E.receive("GondorCoin2","P|3:PvP:Horde|"..(now-1).."|1|1|2771,123,124;","GUILD","Third")
 assert(E.market.latest[13463].at==remoteAt)
 local tasks, published, itemRows = {}, 0, 501
 local map = 1454
@@ -118,28 +116,108 @@ map = 1454
 assert(E.marketOpen())
 map = 9000
 assert(E.marketOpen())
-E.rememberScan = function() published=published+1 end
-E.capture()
-assert(#tasks==1 and published==0)
-E.ah = false
-table.remove(tasks,1)()
-assert(#tasks==0 and published==0 and E.market.latest[2770].units==100)
-E.ah, now = true, now+1
-E.capture()
-while #tasks>0 do table.remove(tasks,1)() end
-assert(published==1 and E.market.latest[2770].units==1002)
+local function drain()
+    while #tasks>0 do table.remove(tasks,1)() end
+end
+local remember = E.rememberScan
+E.rememberScan = function(...)
+    published=published+1
+    remember(...)
+end
 local requested, delegated = 0, 0
 C_AuctionHouse.ReplicateItems = function() requested=requested+1 end
 assert(E.startScan():find("Waiting") and requested==1)
-assert(E.startScan():find("progress") and requested==1)
-table.remove(tasks,1)()
+E.captureNative()
+assert(published==0)
+E.ah = false
+E.cancelScan()
+drain()
+assert(published==0 and E.market.latest[2770].units==100)
+E.ah, now = true, now+901
+assert(E.startScan():find("Waiting") and requested==2)
+E.captureNative()
+drain()
+assert(published==1 and E.market.latest[2770].units==1002)
+now = now+901
+assert(E.startScan():find("Waiting") and requested==3)
+drain()
 assert(E.status:find("did not return"))
-assert(E.startScan():find("cooldown") and requested==1)
-Auctionator = {State={FullScanFrameRef={
-    CanInitiate=function() return true end,
-    InitiateScan=function() delegated=delegated+1 end,
-}}}
-assert(E.startScan():find("Waiting") and requested==1 and delegated==1)
+assert(E.startScan():find("cooldown") and requested==3)
+
+local eventListener
+local function emit(event, rows)
+    eventListener:ReceiveEvent(event,rows)
+end
+local replicate = {ScanStart="rs",ScanComplete="rc",ScanFailed="rf"}
+local summary = {ScanStart="ss",ScanComplete="sc",ScanFailed="sf"}
+local useReplicate = false
+local summaryFrame = {InitiateScan=function()
+    delegated=delegated+1
+    emit(summary.ScanStart)
+end}
+Auctionator = {
+    FullScan={Events=replicate}, IncrementalScan={Events=summary},
+    EventBus={Register=function(_, destination, names)
+        assert(#names==6 and not eventListener)
+        eventListener=destination
+    end},
+    Config={Get=function() return useReplicate end,Options={REPLICATE_SCAN="replicate"}},
+    State={IncrementalScanFrameRef=summaryFrame,FullScanFrameRef={
+        CanInitiate=function() return true end,
+        InitiateScan=function() emit(replicate.ScanStart) end,
+    }},
+}
+local oldValuation = E.market.valuations[2770]
+local oldBalance = E.valuation()
+E.useLowestBuyout(E.market)
+assert(not E.quote(2770,now) and E.market.valuations[2770]==oldValuation)
+assert(E.valuation()==oldBalance and E.market.scanAt==nil)
+E.receive("GondorCoin1","Q|3:PvP:Horde|"..now.."|1|1|2770,50,999;","GUILD","Third")
+assert(not E.quote(2770,now))
+assert(E.startScan():find("Auctionator") and delegated==1 and requested==3)
+local rows={
+    {itemKey={itemID=2770},minPrice=110,totalQuantity=101},
+    {itemKey={itemID=2771},minPrice=200,totalQuantity=100},
+}
+emit(summary.ScanComplete,rows)
+emit(summary.ScanComplete,rows)
+drain()
+assert(E.quote(2770,now).price==110 and E.quote(2770,now).units==101)
+assert(not E.quote(2771,now))
+assert(E.status:find("imported 2 commodities") and published==2)
+while #packets > 0 do table.remove(packets) end
+for _=1,100 do E.flush() end
+local sent
+for _, packet in ipairs(packets) do
+    if packet[1]=="GondorCoin2" and packet[2]:find("2770,110,101;",1,true) then sent=true end
+end
+assert(sent)
+now=now+1
+emit(summary.ScanStart)
+emit(summary.ScanComplete,rows)
+drain()
+assert(published==3)
+now=now+1
+summaryFrame.doingFullScan=true
+assert(E.startScan():find("already in progress") and delegated==1)
+emit(summary.ScanFailed)
+assert(E.status:find("failed") and published==3)
+
+useReplicate=true
+itemRows=2
+assert(E.startScan():find("Auctionator"))
+E.captureNative()
+emit(replicate.ScanComplete,{
+    {replicateInfo={[3]=1,[10]=50,[17]=2770}},
+    {replicateInfo={[3]=100,[10]=10000,[17]=2770}},
+})
+drain()
+assert(published==4 and E.quote(2770,now).price==50 and E.quote(2770,now).units==101)
+emit(replicate.ScanStart)
+E.cancelScan()
+emit(replicate.ScanComplete,rows)
+drain()
+assert(published==4)
 Auctionator = nil
 
 local loader, loads, combat, kind = {}, 0, true, "none"

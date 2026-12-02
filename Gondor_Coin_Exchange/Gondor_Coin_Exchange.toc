@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Gondor Coin Exchange
-## Version: 0.1.1
+## Version: 0.1.2
 ## LoadOnDemand: 1
 ## Dependencies: Gondor_Coin
 ## OptionalDeps: Gondor_PvP, Auctionator

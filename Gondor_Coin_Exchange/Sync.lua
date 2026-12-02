@@ -1,5 +1,5 @@
 local _, E = ...
-local prefix = "GondorCoin1"
+local prefix = "GondorCoin2"
 local queue, pending = {}, {}
 local first, last = 1, 0
 local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -260,7 +260,7 @@ function E.receive(p, data, channel, sender)
         -- Send the actual observations that define hourly and daily candles.
         local byBucket, buckets = {}, {}
         for _, q in ipairs(points) do
-            if q.at >= now - 30*E.day then
+            if q.method == "lowest-buyout" and q.at >= now - 30*E.day then
                 local period = q.at > now-E.day and 3600 or E.day
                 local interval = period .. ":" .. math.floor(q.at/period)
                 local bar = byBucket[interval]
