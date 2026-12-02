@@ -1,6 +1,9 @@
 local _, E = ...
 local frame, chart, search, rows, labels, ticket, dialog, status
 local tab, mode, days, selected, offset = "Market", "Candles", 7, 2770, 0
+local investedOnly, priceOrder = false, 0
+local filterButton, sortButton, emptyList
+local sortLabels = {[0]="Name A–Z", "Price low → high", "Price high → low"}
 local prim, cursor = {line={},rect={}}, {line=0,rect=0}
 local palette = {
     paper={.84,.87,.89,1}, muted={.55,.65,.68,1}, gold={.91,.75,.44,1},
@@ -216,6 +219,17 @@ local function build()
     search:SetPoint("TOPLEFT",23,-97)
     search:SetAutoFocus(false)
     search:SetScript("OnTextChanged",function() offset=0; E.refresh() end)
+    filterButton=button(frame,"All assets",16,-127,104,function()
+        investedOnly=not investedOnly
+        offset=0
+        E.refresh()
+    end)
+    sortButton=button(frame,sortLabels[priceOrder],125,-127,122,function()
+        priceOrder=(priceOrder+1)%3
+        offset=0
+        E.refresh()
+    end)
+    emptyList=font(frame,"TOPLEFT",24,-164)
     rows={}
     for i=1,14 do
         local b=CreateFrame("Button",nil,frame)
@@ -224,6 +238,18 @@ local function build()
         b:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight","ADD")
         b.text=font(b,"LEFT",9,0,"GameFontHighlight")
         b.text:SetJustifyH("LEFT")
+        b.text:SetWordWrap(false)
+        b.price=font(b,"LEFT",9,-6)
+        b.price:SetTextColor(unpack(palette.muted))
+        b.pin=button(b,"Pin",181,-2,49,function()
+            if not b.data then return end
+            local id=b.data.id
+            local pins=E.portfolio.pins or {}
+            if pins[id] then pins[id]=nil else pins[id]=true end
+            E.portfolio.pins=pins
+            offset=0
+            E.refresh()
+        end)
         b:SetScript("OnClick",function()
             if b.data and tab=="Market" then
                 selected=b.data.id; ticket.pending=nil; E.requestHistory(selected); E.refresh()
@@ -327,20 +353,17 @@ function E.refresh()
         (locked>0 and ("  ·  Locked  "..E.money(locked)) or "")) or "Enable Gondor PvP for your balance")
     chart:SetShown(marketMode)
     search:SetShown(marketMode)
+    filterButton:SetShown(marketMode)
+    sortButton:SetShown(marketMode)
+    emptyList:Hide()
     for _,b in ipairs(chart.buttons) do b:SetShown(marketMode) end
     for _,f in ipairs({ticket.qty,ticket.buy,ticket.sell,ticket.confirm}) do f:SetShown(marketMode) end
     if marketMode then
-        local query=search:GetText():lower()
-        local included={}
-        local function include(id)
-            local name=E.name(id)
-            if name:lower():find(query,1,true) and not included[id] then
-                included[id]=true; data[#data+1]={id=id,text=name}
-            end
-        end
-        for id in pairs(E.baskets) do include(id) end
-        for id in pairs(E.market.latest) do include(id) end
-        table.sort(data,function(a,b) return a.text < b.text end)
+        data=E.marketRows(search:GetText():lower(),positions,investedOnly,priceOrder)
+        filterButton:SetText(investedOnly and "My positions" or "All assets")
+        sortButton:SetText(sortLabels[priceOrder])
+        emptyList:SetText(investedOnly and "No matching open positions." or "No matching assets.")
+        emptyList:SetShown(#data==0)
         labels.heading:SetText(E.name(selected))
         local q, reason=E.quote(selected,GetServerTime())
         labels.sub:SetText(q and (E.money(q.price).." per share  ·  "..q.units.." listed  ·  "..age(q.at)) or reason)
@@ -387,10 +410,24 @@ function E.refresh()
         local row=data[offset+i]
         b.data=row
         b:SetShown(row~=nil)
+        b.pin:SetShown(marketMode and row~=nil)
+        b.price:SetShown(marketMode and row~=nil)
         b:SetWidth(tab=="Portfolio" and 710 or tab=="Guild Standings" and 400 or 232)
+        if b.marketMode~=marketMode then
+            b.marketMode=marketMode
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT",15,(marketMode and -156 or -130)-(i-1)*27)
+            b.text:ClearAllPoints()
+            b.text:SetPoint("LEFT",9,marketMode and 6 or 0)
+            if marketMode then b.text:SetPoint("RIGHT",-55,6) end
+        end
         if row then
             b.text:SetText(row.text)
-            b.text:SetTextColor(unpack((row.own or row.id==selected) and palette.gold or palette.paper))
+            b.text:SetTextColor(unpack((row.pinned or row.own or row.id==selected) and palette.gold or palette.paper))
+            if marketMode then
+                b.pin:SetText(row.pinned and "Unpin" or "Pin")
+                b.price:SetText(E.money(row.price))
+            end
         end
     end
     status:SetText(E.status or "")

@@ -12,6 +12,39 @@ end
 function E.money(n)
     return n and string.format("%.4f $GC", n / 10000):gsub("0+ %$GC$", " $GC"):gsub("%. %$GC$", " $GC") or "Unavailable"
 end
+function E.marketRows(query, positions, investedOnly, priceOrder)
+    local pins = E.portfolio.pins or {}
+    local ids, rows = {}, {}
+    for id in pairs(E.baskets) do ids[id] = true end
+    for id in pairs(E.market.latest) do ids[id] = true end
+    for id in pairs(pins) do ids[id] = true end
+    for id, position in pairs(positions) do
+        if position.qty ~= 0 then ids[id] = true end
+    end
+    for id in pairs(ids) do
+        local position = positions[id]
+        if not investedOnly or (position and position.qty ~= 0) then
+            local name = E.name(id)
+            if name:lower():find(query, 1, true) then
+                local quote = E.market.latest[id]
+                if not quote or quote.price <= 0 then quote = E.market.valuations[id] end
+                rows[#rows+1] = {id=id, text=name, pinned=pins[id] == true,
+                    price=quote and quote.price > 0 and quote.price or nil}
+            end
+        end
+    end
+    table.sort(rows, function(a, b)
+        if a.pinned ~= b.pinned then return a.pinned end
+        if priceOrder ~= 0 and a.price ~= b.price then
+            if not a.price or not b.price then return a.price ~= nil end
+            if priceOrder == 1 then return a.price < b.price end
+            return a.price > b.price
+        end
+        if a.text ~= b.text then return a.text < b.text end
+        return tostring(a.id) < tostring(b.id)
+    end)
+    return rows
+end
 function E.quote(id, stamp)
     local q = E.market.latest[id]
     if not q or stamp - q.at >= E.day then

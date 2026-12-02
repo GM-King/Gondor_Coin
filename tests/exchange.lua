@@ -41,6 +41,26 @@ if pvpPath then
     GP.db.kosReceipts, GondorPvPKoS = nil, nil
 end
 local stamp = now-70
+do
+    local originalMarket = E.market
+    E.market = {
+        latest={[101]={price=500},[102]={price=200},[103]={price=300},[104]={price=0}},
+        valuations={[104]={price=400}},
+    }
+    local positions = {[101]={qty=1},[102]={qty=-2},[103]={qty=0},[104]={qty=2}}
+    local rows = E.marketRows("",positions,true,1)
+    assert(#rows==3 and rows[1].id==102 and rows[2].id==104 and rows[3].id==101)
+    E.portfolio.pins = {[101]=true, [105]=true}
+    rows = E.marketRows("",positions,false,1)
+    assert(rows[1].id==101 and rows[2].id==105 and rows[3].id==102)
+    rows = E.marketRows("10",positions,false,2)
+    assert(#rows==5 and rows[1].id==101 and rows[3].id==104 and rows[5].id==102)
+    rows = E.marketRows("10",positions,true,2)
+    assert(#rows==3 and rows[1].id==101 and rows[3].id==102)
+    rows = E.marketRows("02",positions,false,0)
+    assert(#rows==1 and rows[1].id==102)
+    E.portfolio.pins, E.market = nil, originalMarket
+end
 local sample = {at=stamp,price=10000,units=101}
 E.applyScan(stamp,{[2770]=sample,[2771]=sample,[2772]=sample})
 assert(E.quote(2770,stamp+86399))
