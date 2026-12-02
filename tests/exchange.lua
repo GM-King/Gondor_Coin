@@ -18,6 +18,30 @@ E.name = function(id) return tostring(id) end
 E.refresh = function() end
 GondorPvPCharacter = {receipts={{requester="guildmate",time=now,amount=10}}}
 assert(E.earned() == 10)
+if pvpPath then
+    CreateFrame = function() return {RegisterEvent=function() end,SetScript=function() end} end
+    local GP = {db=GondorPvPCharacter, guildName="Gondor Calls For Raid"}
+    GP.db.kosReceipts = {legacy={id="legacy",owner="test-member",victim="opponent-oak",time=now-60}}
+    local function death(reporter, sequence, at)
+        return {id=reporter..":"..at..":"..sequence,reporter=reporter,victim="opponent-oak",
+            author=reporter,listing="listing",previous=0,time=at}
+    end
+    local nearby = death("test-member",1,now-10)
+    local duplicate = death("other-member",1,now-9)
+    local separate = death("test-member",2,now-3)
+    local scope = {deathObservations={
+        [nearby.id]={["test-member"]=nearby},
+        [duplicate.id]={["test-member"]=duplicate,["other-member"]=duplicate},
+        [separate.id]={["test-member"]=separate},
+    }}
+    GondorPvPKoS = {["gondor calls for raid@CAMWOWAU1Realm2PvP"]=scope}
+    for _, file in ipairs({"Network","KoS","KoSDeaths"}) do
+        assert(loadfile(pvpPath .. "/" .. file .. ".lua"))("Gondor_PvP", GP)
+    end
+    GP.KoS.store = scope
+    assert(GP.Network.Points()==25 and E.earned()==GP.Network.Points())
+    GP.db.kosReceipts, GondorPvPKoS = nil, nil
+end
 local stamp = now-70
 local sample = {at=stamp,price=10000,units=101}
 E.applyScan(stamp,{[2770]=sample,[2771]=sample,[2772]=sample})
@@ -52,6 +76,29 @@ E.receive("GondorCoin1","R|3:PvP:Horde|Third|"..old.."|999|0|-","GUILD","Third")
 assert(E.standings()[1].total==220)
 E.receive("GondorCoin1","Q|3:PvP:Horde|"..now.."|1|2|2770,50,999;","GUILD","Third")
 assert(E.market.latest[2770].units == 100)
+local tasks, published, itemRows = {}, 0, 501
+C_Map = {GetBestMapForUnit=function() return 85 end}
+UnitFactionGroup = function() return "Horde" end
+C_Timer = {After=function(_, action) tasks[#tasks+1]=action end}
+C_AuctionHouse = {
+    GetNumReplicateItems=function() return itemRows end,
+    GetReplicateItemInfo=function(_, index)
+        return nil,nil,2,nil,nil,nil,nil,nil,nil,20,nil,nil,nil,nil,nil,nil,2770
+    end,
+    GetItemKeyInfo=function() return {isCommodity=true} end,
+    MakeItemKey=function(id) return {itemID=id} end,
+}
+E.ah = true
+E.rememberScan = function() published=published+1 end
+E.capture()
+assert(#tasks==1 and published==0)
+E.ah = false
+table.remove(tasks,1)()
+assert(#tasks==0 and published==0 and E.market.latest[2770].units==100)
+E.ah, now = true, now+1
+E.capture()
+while #tasks>0 do table.remove(tasks,1)() end
+assert(published==1 and E.market.latest[2770].units==1002)
 
 local loader, loads, combat, kind = {}, 0, true, "none"
 CreateFrame = function() return loader end

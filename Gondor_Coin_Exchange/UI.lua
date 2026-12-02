@@ -90,6 +90,10 @@ local function chartDraw()
         line(0,y,w,y,palette.grid)
         label:SetText(maxv>0 and (supply and math.floor(minv+(maxv-minv)*(i-1)/4) or E.money(minv+(maxv-minv)*(i-1)/4)) or "")
     end
+    for i,label in ipairs(labels.timeline) do
+        local at = start + (i-1)*(endAt-start-period)/2
+        label:SetText(date(days==1 and "%H:%M" or "%b %d",at))
+    end
     local function x(at) return (at-start+period/2)*w/(endAt-start) end
     local function y(value) return 7+(value-minv)*(h-14)/math.max(maxv-minv,1) end
     local width = math.min(15,w*period/(endAt-start)*.55)
@@ -233,17 +237,33 @@ local function build()
     chart:EnableMouse(true)
     labels.empty=font(chart,"CENTER",0,0)
     labels.empty:SetText("Visit the Auction House to start price history.")
-    labels.legend=font(chart,"BOTTOMLEFT",0,-23)
+    labels.legend=font(chart,"BOTTOMLEFT",0,-36)
+    labels.timeline={
+        font(chart,"BOTTOMLEFT",0,-17),
+        font(chart,"BOTTOM",0,-17),
+        font(chart,"BOTTOMRIGHT",0,-17),
+    }
     for i=1,5 do
         labels.axis[i]=font(chart,"BOTTOMLEFT",554,(i-1)*238/4-5)
     end
-    chart:SetScript("OnLeave",function() GameTooltip:Hide() end)
-    chart:SetScript("OnMouseDown",function(self)
+    local function hideQuote(self)
+        self:SetScript("OnUpdate",nil)
+        self.hovered=nil
+        GameTooltip:Hide()
+    end
+    chart:SetScript("OnLeave",hideQuote)
+    chart:SetScript("OnHide",hideQuote)
+    local function showQuote(self,elapsed)
+        self.hoverElapsed=(self.hoverElapsed or 0)+elapsed
+        if self.hoverElapsed < .08 or not self.cursorBars then return end
+        self.hoverElapsed=0
         local x=GetCursorPosition()/self:GetEffectiveScale()-self:GetLeft()
         local at=self.startAt+x*(self.endAt-self.startAt)/self:GetWidth()
         local bucket=days==1 and 3600 or E.day
         for _, bar in ipairs(self.cursorBars) do
             if at>=bar.at and at<bar.at+bucket then
+                if self.hovered==bar then return end
+                self.hovered=bar
                 GameTooltip:SetOwner(self,"ANCHOR_CURSOR")
                 GameTooltip:SetText(date("%b %d, %H:%M",bar.at))
                 for _, field in ipairs({"open","high","low","close"}) do GameTooltip:AddLine(field.."  "..E.money(bar[field]),1,1,1) end
@@ -252,7 +272,10 @@ local function build()
                 return
             end
         end
-    end)
+        self.hovered=nil
+        GameTooltip:Hide()
+    end
+    chart:SetScript("OnEnter",function(self) self:SetScript("OnUpdate",showQuote) end)
     chart.buttons={}
     for i, label in ipairs({"Candles","Line","Supply"}) do
         chart.buttons[#chart.buttons+1]=button(frame,label,280+(i-1)*79,-159,75,function() mode=label; E.refresh() end)
