@@ -81,7 +81,7 @@ function E.valuation()
     if not cash then return end
     local total, oldest = cash
     for id, p in pairs(holdings) do
-        if p.qty > 0 then
+        if p.qty ~= 0 then
             local q = E.market.valuations[id]
             if not q then return nil, holdings, cash end
             total = total + p.qty * q.price
@@ -98,9 +98,9 @@ function E.export()
     local stamp = GetServerTime()
     E.portfolio.sequence = (E.portfolio.sequence or 0) + 1
     local lines = {table.concat({guid,name,stamp,E.portfolio.sequence,link,"portfolio"}, "\t"),
-        table.concat({cash,total or "-",oldest or "-"}, "\t")}
+        table.concat({("%.0f"):format(cash),total and ("%.0f"):format(total) or "-",oldest or "-"}, "\t")}
     for id, p in pairs(holdings) do
-        if p.qty > 0 then
+        if p.qty ~= 0 then
             local q = E.market.valuations[id]
             lines[#lines+1] = table.concat({id,p.qty,p.basis,q and q.price or "-",
                 E.name(id):gsub("[%c|]", ""):sub(1, 96)}, "\t")
@@ -142,12 +142,12 @@ local function report(name, at, total, oldest, linked)
     E.market.ranks[id] = {name=name, at=at, total=total, oldest=oldest, group=linked}
 end
 local function sendRank(kind, r)
-    send(kind, table.concat({r.name, r.at, r.total, r.oldest, r.group}, "|"))
+    send(kind, table.concat({r.name, r.at, ("%.0f"):format(r.total), r.oldest, r.group}, "|"))
 end
 function E.publish(force)
     local total, _, _, oldest = E.valuation()
     local name = E.playerName()
-    if not name or not total or not E.int(total, -E.limit, E.limit) then return end
+    if not name or not total or not E.int(total, -E.balanceLimit, E.balanceLimit) then return end
     local linked, stamp = group(), GetServerTime()
     oldest = oldest or 0
     local previous = E.market.ranks[key(name)]
@@ -303,7 +303,7 @@ function E.receive(p, data, channel, sender)
         local name, at, total, oldest, linked = body:match("^([^|]+)|(%d+)|(-?%d+)|(%d+)|([a-f0-9%-]+)$")
         at,total,oldest = tonumber(at),tonumber(total),tonumber(oldest)
         if not name or not roster[key(name)] or (kind == "R" and key(name) ~= key(sender))
-            or not E.int(at, 1, now) or not E.int(total, -E.limit, E.limit) or not E.int(oldest, 0, at)
+            or not E.int(at, 1, now) or not E.int(total, -E.balanceLimit, E.balanceLimit) or not E.int(oldest, 0, at)
             or (linked ~= "-" and (#linked ~= 24 or not linked:match("^[a-f0-9]+$"))) then return end
         report(roster[key(name)],at,total,oldest,linked)
         E.refresh()

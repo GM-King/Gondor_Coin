@@ -136,6 +136,29 @@ def update_discord(source):
     return replace(source, ": await coin.balance(user.id);", ": command === 'portfolio' ? await coin.portfolio(user.id)\n            : await coin.balance(user.id);")
 
 
+def update_shorts(source):
+    source = replace(source, "const cash = readNumber(balance, -limit, limit);",
+                     "const cash = readNumber(balance, -9e15, 9e15);")
+    source = replace(source, "readNumber(value, -limit, limit)", "readNumber(value, -9e15, 9e15)")
+    source = replace(source, "const quantity = readNumber(count, 1, 1_000_000_000);",
+                     "const quantity = readNumber(count, -1_000_000_000, 1_000_000_000);\n"
+                     "    if (quantity === 0 || (quantity < 0 && /^[A-Z]+$/.test(id))) fail();")
+    source = replace(source, "else computed += price * quantity;",
+                     "else {\n"
+                     "      const markedValue = price * quantity;\n"
+                     "      if (!Number.isSafeInteger(markedValue)) fail();\n"
+                     "      computed += markedValue;\n"
+                     "    }")
+    source = replace(source, "      const next = ['**'",
+                     "      const locked = row.positions.reduce((sum, p) => sum + (p.quantity < 0 ? 2 * p.basis : 0), 0);\n"
+                     "      const cash = locked ? 'Available ' + money(row.cash - locked) + ' · Locked ' + money(locked)\n"
+                     "        : 'Cash ' + money(row.cash);\n"
+                     "      const next = ['**'")
+    source = replace(source, "'Cash ' + money(row.cash) + ' · Worth '", "cash + ' · Worth '")
+    return replace(source, "escape(p.name) + ' × ' + p.quantity",
+                   "(p.quantity < 0 ? 'Short ' : '') + escape(p.name) + ' × ' + Math.abs(p.quantity)")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bot", type=Path)
@@ -149,10 +172,13 @@ def main():
     ]:
         path = args.bot / "src" / name
         source = path.read_text(encoding="utf-8")
-        if marker in source:
+        updated = source if marker in source else edit(source)
+        if name == "gondor-coin.ts" and "const locked = row.positions.reduce(" not in updated:
+            updated = update_shorts(updated)
+        if updated == source:
             print(f"{name} already integrated")
             continue
-        updates[path] = edit(source)
+        updates[path] = updated
         print(f"{name} ready")
     if not args.check:
         for path, content in updates.items():

@@ -8,7 +8,9 @@ Copy the two addon folders, `Gondor_Coin` and `Gondor_Coin_Exchange`, into Forev
 
 1. Visit your faction's capital-city AH. Click **Gondor Coin Full Scan** in the Auction House window, or run Auctionator’s **Full Scan** if you have Auctionator installed. **Sync at AH** in `/gc` also starts the scan. Leave the AH window open until the chat reports that prices synced. Full scans share WoW's cooldown. The exchange also receives guildmates’ completed observations.
 2. Select a commodity or an index. If a commodity did not appear after a full scan, open its listings at your faction AH to import its quote once the results are complete. Use **Candles**, **Line** or **Supply** to inspect its history. Hover over a plotted bar to inspect its timestamp, quote and listed units.
-3. Enter a share count, choose **Buy shares** or **Sell shares**, and review the total before confirming. Both directions close when there are fewer than 101 listed units or the completed scan reaches 24 hours old.
+3. Enter a share count, choose **Buy shares**, **Sell shares**, **Sell short**, or **Buy to cover** as available, and review the order before confirming. All trades require at least 101 listed units and a faction auction house quote less than 24 hours old.
+
+Short selling is available on commodities. To short, first sell any long shares in that commodity. The exchange locks the sale proceeds plus an equal amount of your available $GC. **Buy to cover** closes some or all of the short at the current quote and releases the corresponding funds. Shorting at 10 $GC and covering at 6 earns 4 $GC per share. Covering at 25 loses 15 $GC per share. A cover can leave you in debt, which pauses new buys and shorts until you have enough available $GC. **Portfolio** shows short positions and their gain or loss. Guild Standings includes the current cost of covering open shorts in net worth.
 
 Gondor Coin imports both of Auctionator’s scan modes. A chat message shows how many commodities were imported and how many can trade. The trading quote is the lowest positive unit buyout, rounded to copper precision. One gold of AH value equals one $GC. The Metals, Herbs and Cloth indexes each price one unit of each ingredient from the same snapshot. One ineligible ingredient pauses the basket. Charts retain 30 days of timestamped observations and optionally overlay Auctionator’s separately labeled daily high/low prices. Older charts can include quotes based on the cheapest 100 units. Version 0.1.2 requires a new quote before trading and shares quotes with guildmates on the updated version.
 
@@ -18,7 +20,7 @@ The wallet comes from the character's Gondor PvP earnings and trade journal. Gui
 
 Use `/war link` for each character in Discord. Paste the private code into `/gc link` in WoW. Link codes from the earlier PvP sync still work for uploads. Generate fresh codes with the updated bot to combine linked alts in Guild Standings. Open `/gc sync` and paste each chunk using `/war sync`. View the latest private upload with `/war portfolio`. PvP receipt sync and portfolio sync each retain their own data and upload progress.
 
-For the operator, `python -B tools/install_bot.py <Bot_of_War checkout> --check` checks the expected local coin integration. Run the same command without `--check` to install the receiver. Run the bot's type check and tests, then restart its existing instance to register `/war portfolio` in its already configured guild channels.
+For the operator, `python -B tools/install_bot.py <Bot_of_War checkout> --check` checks the expected local coin integration. Run the same command without `--check` to install or upgrade the receiver, including support for short positions. Run the bot's type check and tests, then restart its existing instance to load the receiver.
 
 ## Verification
 

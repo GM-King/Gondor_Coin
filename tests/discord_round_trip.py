@@ -30,9 +30,9 @@ for _, module in ipairs({"Model", "Sync"}) do
     assert(loadfile(modulePath .. "/" .. module .. ".lua"))("Gondor_Coin_Exchange", E)
 end
 E.playerName = function() return "Test-Oak" end
-E.name = function() return "Copper Ore" end
-E.portfolio = {link=testToken, trades={{id=2770,qty=2,price=10000}}}
-E.market = {valuations={[2770]={price=12500,at=testStamp-600}}}
+E.name = function(id) return id == 2770 and "Copper Ore" or "Arcane Crystal" end
+E.portfolio = {link=testToken, trades={{id=2770,qty=2,price=10000},{id=12363,qty=-2,price=20000,action="short"}}}
+E.market = {valuations={[2770]={price=12500,at=testStamp-600},[12363]={price=25000,at=testStamp-900}}}
 E.earned = function() return 10 end
 GetServerTime = function() return testStamp end
 UnitGUID = function() return "Player-6801-123"
@@ -50,8 +50,9 @@ const coin = new GondorCoin('guild', async () => [], async () => structuredClone
   async (_, values) => { state = structuredClone(values); }, () => stamp * 1000);
 await assert.rejects(coin.import(other, chunks[0]), /does not match/);
 for (const chunk of chunks) await coin.import(user, chunk);
-assert.match(await coin.portfolio(user.id), /Cash 8\.0000.*Worth 10\.5000/s);
+assert.match(await coin.portfolio(user.id), /Available 4\.0000.*Locked 8\.0000.*Worth 9\.5000/s);
 assert.match(await coin.portfolio(user.id), /Copper Ore × 2/);
+assert.match(await coin.portfolio(user.id), /Short Arcane Crystal × 2/);
 assert.match(await coin.portfolio(other.id), /No portfolio saved/);
 assert.match(await coin.import(user, chunks[0]), /equal or newer/);
 assert.deepEqual(state.characters, {});

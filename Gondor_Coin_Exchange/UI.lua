@@ -153,20 +153,33 @@ local function copyBox(title, values, writable)
     dialog.edit:SetFocus()
     dialog.edit:HighlightText()
 end
-local function review(side)
+local function review(side, action)
+    ticket.pending=nil
     local qty = tonumber(ticket.qty:GetText())
-    local q, reason = E.quote(selected,GetServerTime())
+    local now = GetServerTime()
+    local q, reason = E.quote(selected,now)
     if not q or not E.int(qty,1,100000) then
         E.status=reason or "Enter a whole share quantity."
         E.refresh()
         return
     end
-    ticket.pending={id=selected,qty=qty*side,price=q.price,at=q.at,serial=#E.portfolio.trades}
-    ticket.confirm:SetText("Confirm " .. E.money(q.price*qty))
+    local order={id=selected,qty=qty*side,price=q.price,at=q.at,serial=#E.portfolio.trades,action=action}
+    local ok, errorMessage=E.checkTrade(order,now)
+    if not ok then
+        E.status=errorMessage
+        E.refresh()
+        return
+    end
+    E.status=nil
+    ticket.pending=order
+    local caption=action=="short" and "Confirm short · Reserve " or action=="cover" and "Confirm cover · " or
+        side==1 and "Confirm buy · " or "Confirm sell · "
+    ticket.confirm:SetText(caption .. E.money(q.price*qty))
     E.refresh()
 end
 local function setTab(which)
     tab,offset=which,0
+    if ticket then ticket.pending=nil end
     E.refresh()
 end
 local function build()
@@ -290,9 +303,13 @@ local function build()
     ticket.qty:SetNumeric(true)
     ticket.qty:SetAutoFocus(false)
     ticket.qty:SetNumber(1)
-    ticket.buy=button(frame,"Buy shares",364,-491,100,function() review(1) end)
-    ticket.sell=button(frame,"Sell shares",471,-491,100,function() review(-1) end)
-    ticket.confirm=button(frame,"Confirm",581,-491,198,function()
+    ticket.qty:SetScript("OnTextChanged",function()
+        ticket.pending=nil
+        E.refresh()
+    end)
+    ticket.buy=button(frame,"Buy shares",364,-491,100,function() review(1,ticket.buyAction) end)
+    ticket.sell=button(frame,"Sell shares",471,-491,100,function() review(-1,ticket.sellAction) end)
+    ticket.confirm=button(frame,"Confirm",581,-491,335,function()
         local ok,reason=E.trade(ticket.pending,GetServerTime())
         E.status=ok and "Trade filled." or reason
         ticket.pending=nil
@@ -305,12 +322,13 @@ function E.refresh()
     local data,marketMode = {},tab=="Market"
     labels.sub:ClearAllPoints()
     labels.sub:SetPoint("TOPLEFT",marketMode and 280 or 450,-127)
-    local positions,cash = E.holdings()
-    labels.cash:SetText(cash and ("Available  "..E.money(cash)) or "Enable Gondor PvP for your balance")
+    local positions,cash,locked = E.holdings()
+    labels.cash:SetText(cash and ("Available  "..E.money(cash-locked)..
+        (locked>0 and ("  ·  Locked  "..E.money(locked)) or "")) or "Enable Gondor PvP for your balance")
     chart:SetShown(marketMode)
     search:SetShown(marketMode)
     for _,b in ipairs(chart.buttons) do b:SetShown(marketMode) end
-    for k,f in pairs(ticket) do if k~="pending" then f:SetShown(marketMode) end end
+    for _,f in ipairs({ticket.qty,ticket.buy,ticket.sell,ticket.confirm}) do f:SetShown(marketMode) end
     if marketMode then
         local query=search:GetText():lower()
         local included={}
@@ -326,29 +344,38 @@ function E.refresh()
         labels.heading:SetText(E.name(selected))
         local q, reason=E.quote(selected,GetServerTime())
         labels.sub:SetText(q and (E.money(q.price).." per share  ·  "..q.units.." listed  ·  "..age(q.at)) or reason)
+        local held=positions[selected] and positions[selected].qty or 0
+        ticket.buyAction=held<0 and "cover" or nil
+        ticket.sellAction=held<=0 and type(selected)=="number" and "short" or nil
+        ticket.buy:SetText(ticket.buyAction and "Buy to cover" or "Buy shares")
+        ticket.sell:SetText(ticket.sellAction and "Sell short" or "Sell shares")
         ticket.buy:SetEnabled(q~=nil and cash~=nil)
-        ticket.sell:SetEnabled(q~=nil and positions[selected] and positions[selected].qty>0 or false)
+        ticket.sell:SetEnabled(q~=nil and cash~=nil and (held>0 or ticket.sellAction~=nil))
         ticket.confirm:SetShown(ticket.pending~=nil)
         chartDraw()
     elseif tab=="Portfolio" then
         local value=E.valuation()
         labels.heading:SetText("Portfolio  ·  "..E.money(value))
-        labels.sub:SetText("Shares / Cost basis / Market value / Gain or loss")
+        labels.sub:SetText("Position / Avg. entry / Market value / Gain or loss")
         labels.sub:ClearAllPoints()
         labels.sub:SetPoint("TOPLEFT",17,-112)
         for id,p in pairs(positions) do
-            if p.qty>0 then
+            if p.qty~=0 then
                 local q=E.market.valuations[id]
                 local val=q and p.qty*q.price
                 local name=E.name(id)
-                data[#data+1]={text=("%s  ·  %d  /  %s  /  %s  /  %s"):format(name,p.qty,E.money(p.basis),E.money(val),E.money(val and val-p.basis))}
+                local short=p.qty<0
+                local qty=math.abs(p.qty)
+                local gain=val and (short and p.basis+val or val-p.basis)
+                data[#data+1]={text=("%s  ·  %s %d  /  %s  /  %s  /  %s"):format(
+                    name,short and "Short" or "Long",qty,E.money(p.basis/qty),E.money(val),E.money(gain))}
             end
         end
         table.sort(data,function(a,b) return a.text<b.text end)
     else
         data=E.standings()
         labels.heading:SetText("Guild Standings")
-        labels.sub:SetText("Cash + shares at each member’s last reported prices.\nSelect a row to see contributing characters.")
+        labels.sub:SetText("Net worth at each member’s last reported prices.\nSelect a row to see contributing characters.")
         for _, row in ipairs(data) do
             row.text=("%d.  %s  ·  %s  ·  %s%s"):format(row.rank,row.name,E.money(row.total),age(row.at),
                 row.oldest>0 and GetServerTime()-row.oldest>=E.day and "  ·  Stale price" or "")

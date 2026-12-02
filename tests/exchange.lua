@@ -59,6 +59,56 @@ assert(E.market.latest[2771].units == 0)
 assert(E.market.valuations[2771] == sample)
 assert(#E.candles(E.market.history[2770],E.day,now-86400) == 1)
 
+do
+    local originalPortfolio, originalMarket = E.portfolio, E.market
+    E.portfolio = {trades={}}
+    E.market = {latest={}, valuations={}}
+    local id = 12363
+    local function mark(price, units, at)
+        local quote = {price=price, units=units or 101, at=at or now}
+        E.market.latest[id], E.market.valuations[id] = quote, quote
+    end
+    local function order(qty, action, item)
+        item = item or id
+        local quote = E.market.latest[item]
+        return {id=item, qty=qty, action=action, price=quote.price, at=quote.at, serial=#E.portfolio.trades}
+    end
+    mark(20000, 100)
+    assert(not E.trade(order(-1,"short"),now))
+    mark(20000, 101, now-E.day)
+    assert(not E.trade(order(-1,"short"),now))
+    mark(20000)
+    E.market.latest.METALS = E.market.latest[id]
+    assert(not E.trade(order(-1,"short","METALS"),now))
+    assert(not E.trade(order(-1),now))
+    assert(E.trade(order(1),now))
+    assert(not E.trade(order(-1,"short"),now))
+    assert(E.trade(order(-1),now))
+    assert(E.trade(order(-2,"short"),now))
+    local positions, cash, locked = E.holdings()
+    assert(positions[id].qty == -2 and cash == 140000 and locked == 80000 and E.valuation() == 100000)
+    assert(not E.trade(order(-4,"short"),now))
+    assert(not E.trade(order(1),now))
+    assert(not E.trade(order(3,"cover"),now))
+    local pending = order(1,"cover")
+    mark(30000)
+    assert(not E.trade(pending,now))
+    assert(E.valuation() == 80000)
+    assert(E.trade(order(-1,"short"),now))
+    mark(10000)
+    assert(E.trade(order(1,"cover"),now))
+    positions, cash, locked = E.holdings()
+    assert(positions[id].qty == -2 and positions[id].basis == 46667 and locked == 93334)
+    assert(E.valuation() == 140000)
+    mark(100000)
+    assert(E.trade(order(2,"cover"),now))
+    positions, cash, locked = E.holdings()
+    assert(positions[id].qty == 0 and positions[id].basis == 0 and cash == -40000 and locked == 0)
+    assert(E.valuation() == -40000)
+    assert(not E.trade(order(1),now) and not E.trade(order(-1,"short"),now))
+    E.portfolio, E.market = originalPortfolio, originalMarket
+end
+
 E.lastRoster = {["test-member"]="Test-Member",alt="Alt",third="Third"}
 GetNumGuildMembers = function() return 0 end
 local group = "0123456789abcdef01234567"
