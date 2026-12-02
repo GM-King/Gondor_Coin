@@ -76,6 +76,23 @@ E.receive("GondorCoin1","R|3:PvP:Horde|Third|"..old.."|999|0|-","GUILD","Third")
 assert(E.standings()[1].total==220)
 E.receive("GondorCoin1","Q|3:PvP:Horde|"..now.."|1|2|2770,50,999;","GUILD","Third")
 assert(E.market.latest[2770].units == 100)
+local packets = {}
+C_ChatInfo = {SendAddonMessage=function(prefix, packet, channel)
+    packets[#packets+1]={prefix,packet,channel}
+end}
+E.stopSync()
+E.requestHistory(2770)
+E.receive("GondorCoin1","K|3:PvP:Horde|2770|"..now..",50,999,0;","GUILD","Third")
+assert(E.market.history[2770][2].price==50)
+assert(E.market.latest[2770].units==100 and E.market.valuations[2770].price==20000)
+E.stopSync()
+local remoteAt = now - E.day
+E.rememberScan(remoteAt, {[13463]={at=remoteAt,price=50,units=999}})
+E.flush()
+assert(#packets==1)
+E.receive(packets[1][1],packets[1][2],packets[1][3],"Third")
+assert(E.market.latest[13463].at==remoteAt)
+assert(not E.quote(13463,now))
 local tasks, published, itemRows = {}, 0, 501
 C_Map = {GetBestMapForUnit=function() return 85 end}
 UnitFactionGroup = function() return "Horde" end

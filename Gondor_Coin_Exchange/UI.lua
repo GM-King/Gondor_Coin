@@ -382,6 +382,6 @@ function E.command(input)
         if chunks then copyBox("Copy into Discord /war sync",chunks,false)
         else E.status=errorMessage end
     elseif input=="scan" then E.status=E.startScan()
-    else setTab("Market") end
+    else setTab("Market"); E.requestHistory(selected) end
     E.refresh()
 end

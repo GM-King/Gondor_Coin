@@ -248,16 +248,33 @@ function E.receive(p, data, channel, sender)
         E.historyResponses = E.historyResponses or {}
         if now - (E.historyResponses[id] or 0) < 180 then return end
         E.historyResponses[id] = now
-        local daily = E.candles(E.market.history[id], E.day, now - 30 * E.day)
         local points = E.market.history[id]
-        -- Exchange actual observations. Bound the response even on very active instruments.
+        -- Send the actual observations that define hourly and daily candles.
+        local byBucket, buckets = {}, {}
+        for _, q in ipairs(points) do
+            if q.at >= now - 30*E.day then
+                local period = q.at > now-E.day and 3600 or E.day
+                local interval = period .. ":" .. math.floor(q.at/period)
+                local bar = byBucket[interval]
+                if not bar then
+                    bar = {open=q,high=q,low=q}
+                    byBucket[interval], buckets[#buckets+1] = bar, bar
+                end
+                if q.price > bar.high.price then bar.high = q end
+                if q.price < bar.low.price then bar.low = q end
+                bar.close = q
+            end
+        end
         local chunk = ""
-        for i = math.max(1, #points - math.max(95, #daily * 4)), #points do
-            local q = points[i]
-            if now - q.at >= E.day then
-                local row = table.concat({q.at,q.price,q.units,q.bad or 0}, ",") .. ";"
-                if #chunk+#row > 166 then send("K", tostring(id).."|"..chunk); chunk = "" end
-                chunk = chunk .. row
+        for _, bar in ipairs(buckets) do
+            local sent = {}
+            for _, q in ipairs({bar.open,bar.high,bar.low,bar.close}) do
+                if not sent[q] then
+                    sent[q] = true
+                    local row = table.concat({q.at,q.price,q.units,q.bad or 0}, ",") .. ";"
+                    if #chunk+#row > 166 then send("K", tostring(id).."|"..chunk); chunk = "" end
+                    chunk = chunk .. row
+                end
             end
         end
         if chunk ~= "" then send("K", tostring(id).."|"..chunk) end
@@ -268,9 +285,9 @@ function E.receive(p, data, channel, sender)
         for entry in list:gmatch("([^;]+);") do
             local at, price, units, bad = entry:match("^(%d+),(%d+),(%d+),(%d+)$")
             at, price, units, bad = tonumber(at),tonumber(price),tonumber(units),tonumber(bad)
-            if E.int(at,now-30*E.day,now-E.day) and E.int(price,0,E.limit) and E.int(units,0,1000000000)
+            if E.int(at,now-30*E.day,now) and E.int(price,0,E.limit) and E.int(units,0,1000000000)
                 and E.int(bad,0,10000000) then
-                E.addQuote(id,{at=at,price=price,units=units,bad=bad>0 and bad or nil})
+                E.addQuote(id,{at=at,price=price,units=units,bad=bad>0 and bad or nil}, true)
             end
         end
         E.refresh()

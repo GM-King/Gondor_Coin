@@ -19,10 +19,10 @@ end
 function E.marketOpen()
     return E.ah and capitals[C_Map.GetBestMapForUnit("player")] == UnitFactionGroup("player")
 end
-function E.addQuote(id, q)
+function E.addQuote(id, q, historyOnly)
     local market = E.market
     local valuation = market.valuations[id]
-    if q.price > 0 and not q.bad and (not valuation or q.at > valuation.at
+    if not historyOnly and q.price > 0 and not q.bad and (not valuation or q.at > valuation.at
         or (q.at == valuation.at and q.price < valuation.price)) then market.valuations[id] = q end
     local current = market.latest[id]
     local rows = market.history[id] or {}
@@ -30,14 +30,15 @@ function E.addQuote(id, q)
     while i > 0 and rows[i].at > q.at do i = i - 1 end
     if i > 0 and rows[i].at == q.at then
         local previous = rows[i]
-        if previous.price < q.price or (previous.price == q.price and previous.units <= q.units) then return end
-        rows[i] = q
+        if previous.price > q.price or (previous.price == q.price and previous.units > q.units) then rows[i] = q end
     else
         table.insert(rows, i+1, q)
     end
     while rows[1] and rows[1].at < GetServerTime() - 30 * E.day do table.remove(rows, 1) end
     market.history[id] = rows
-    if not current or current.at <= q.at then market.latest[id] = q end
+    if not historyOnly and (not current or current.at < q.at or
+        (current.at == q.at and (current.price > q.price or
+            (current.price == q.price and current.units > q.units)))) then market.latest[id] = q end
 end
 function E.applyScan(stamp, items)
     for id in pairs(E.market.latest) do
